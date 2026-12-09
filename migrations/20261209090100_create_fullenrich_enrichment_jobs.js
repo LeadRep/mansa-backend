@@ -17,6 +17,8 @@ module.exports = {
       request_payload: { type: Sequelize.JSON, allowNull: true },
       result_payload: { type: Sequelize.JSON, allowNull: true },
       error_message: { type: Sequelize.TEXT, allowNull: true },
+      webhook_payload_hash: { type: Sequelize.STRING(64), allowNull: true },
+      processed_lead_ids: { type: Sequelize.ARRAY(Sequelize.STRING), allowNull: false, defaultValue: [] },
       createdAt: { type: Sequelize.DATE, allowNull: false, defaultValue: Sequelize.fn('NOW') },
       updatedAt: { type: Sequelize.DATE, allowNull: false, defaultValue: Sequelize.fn('NOW') },
     });

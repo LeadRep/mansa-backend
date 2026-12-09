@@ -131,8 +131,10 @@ export const fullenrichLeadGen = async (
     const people: any[] = [];
 
     let searchAfter: string | undefined;
+    const seenCursors = new Set<string>();
+    const maxSearchPages = 20;
 
-    while (people.length < totalLeads) {
+    for (let page = 0; people.length < totalLeads && page < maxSearchPages; page++) {
       const payload = buildFullenrichSearchPayload(customerPref);
       if (searchAfter) payload.search_after = searchAfter;
       payload.limit = Math.min(100, Math.max(totalLeads - people.length, 10));
@@ -152,7 +154,9 @@ export const fullenrichLeadGen = async (
       }
 
       const nextCursor = response.data?.metadata?.search_after;
-      if (!nextCursor || nextCursor === searchAfter) break;
+      if (typeof nextCursor !== "string" || !nextCursor || nextCursor === searchAfter) break;
+      if (seenCursors.has(nextCursor)) break;
+      seenCursors.add(nextCursor);
       searchAfter = nextCursor;
     }
 

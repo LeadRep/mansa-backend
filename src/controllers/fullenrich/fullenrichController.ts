@@ -8,6 +8,8 @@ import FullenrichEnrichmentJob from "../../models/FullenrichEnrichmentJob";
 import Users from "../../models/Users";
 import FullenrichApiTrace from "../../models/FullenrichApiTrace";
 import { traceFullenrichCall } from "../../utils/fullEnrichTrace";
+import { database } from "../../configs/database/database";
+import { Leads } from "../../models/Leads";
 
 const requireFullenrich = async (request: Request, response: Response) => {
   const userId = request.user?.id;
@@ -19,6 +21,9 @@ const requireFullenrich = async (request: Request, response: Response) => {
   }
 
   const organization = await getUserFullenrichOrganization(userId);
+  if (!organization?.organization_id) {
+    return { ok: false as const, status: 404, message: "Organization not found" };
+  }
   return { ok: true as const, userId, organization };
 };
 
@@ -40,9 +45,13 @@ export const searchFullenrichPeople = async (request: Request, response: Respons
   if (!gate.ok) return sendResponse(response, gate.status, gate.message);
 
   try {
+    const requestedLimit = Number(request.body?.limit);
+    const limit = Number.isFinite(requestedLimit)
+      ? Math.min(100, Math.max(1, Math.floor(requestedLimit)))
+      : 100;
     const payload = {
-      limit: 100,
       ...request.body,
+      limit,
     };
     const result = await fullenrichService.searchPeople(payload);
     return sendResponse(response, 200, "Fullenrich people search completed", result.data);
@@ -204,37 +213,55 @@ export const fullenrichWebhook = async (request: Request, response: Response) =>
     }
 
     const records = Array.isArray(payload?.data) ? payload.data : [];
-    const { Leads } = await import("../../models/Leads");
+    const payloadHash = crypto.createHash("sha256").update(rawBody).digest("hex");
 
-    for (const record of records) {
-      const leadId = record?.custom?.lead_id;
-      if (typeof leadId !== "string" || !leadId) continue;
-
-      const lead = await Leads.findOne({
-        where: { id: leadId, owner_id: job.user_id },
+    await database.transaction(async (transaction) => {
+      const lockedJob = await FullenrichEnrichmentJob.findOne({
+        where: { enrichment_id: enrichmentId },
+        transaction,
+        lock: transaction.LOCK.UPDATE,
       });
-      if (!lead) continue;
+      if (!lockedJob) throw new Error("Fullenrich enrichment job disappeared during webhook processing");
 
-      const workEmail = record?.contact_info?.most_probable_work_email?.email;
-      const phone = record?.contact_info?.most_probable_phone?.number;
-      const profile = record?.profile;
+      if (lockedJob.webhook_payload_hash === payloadHash) {
+        return;
+      }
 
-      await lead.update({
-        ...(workEmail ? { email: workEmail } : {}),
-        ...(phone ? { phone } : {}),
-        ...(profile?.full_name ? { full_name: profile.full_name } : {}),
-        ...(profile?.headline ? { headline: profile.headline } : {}),
-        ...(profile?.employment?.current?.title ? { title: profile.employment.current.title } : {}),
-        ...(profile?.employment?.current?.company?.name
-          ? { organization: { name: profile.employment.current.company.name } as any }
-          : {}),
-      });
-    }
+      const processed = new Set<string>(lockedJob.processed_lead_ids || []);
 
-    await job.update({
-      status: payload?.status || job.status,
-      cost_credits: typeof payload?.cost?.credits === "number" ? payload.cost.credits : job.cost_credits,
-      result_payload: payload,
+      for (const record of records) {
+        const leadId = record?.custom?.lead_id;
+        if (typeof leadId !== "string" || !leadId || processed.has(leadId)) continue;
+
+        const lead = await Leads.findOne({
+          where: { id: leadId, owner_id: lockedJob.user_id },
+          transaction,
+          lock: transaction.LOCK.UPDATE,
+        });
+        if (!lead) continue;
+
+        const workEmail = record?.contact_info?.most_probable_work_email?.email;
+        const phone = record?.contact_info?.most_probable_phone?.number;
+        const profile = record?.profile;
+
+        await lead.update({
+          ...(workEmail ? { email: workEmail } : {}),
+          ...(phone ? { phone } : {}),
+          ...(profile?.full_name ? { full_name: profile.full_name } : {}),
+          ...(profile?.headline ? { headline: profile.headline } : {}),
+          ...(profile?.employment?.current?.title ? { title: profile.employment.current.title } : {}),
+        }, { transaction });
+
+        processed.add(leadId);
+      }
+
+      await lockedJob.update({
+        status: payload?.status || lockedJob.status,
+        cost_credits: typeof payload?.cost?.credits === "number" ? payload.cost.credits : lockedJob.cost_credits,
+        result_payload: payload,
+        webhook_payload_hash: payloadHash,
+        processed_lead_ids: [...processed],
+      }, { transaction });
     });
 
     traceFullenrichCall({

@@ -66,12 +66,6 @@ app.get("/", (request: Request, response: Response) => {
 });
 app.use("/v1", indexRoutes);
 app.get("/health-check", healthCheck);
-app.post('/fullenrich-webhook', fullenrichWebhook); // Mounting the FullEnrich webhook route
-app.post(
-  "/v1/fullenrich/webhook",
-  express.raw({ type: "application/json", limit: "2mb" }),
-  fullenrichWebhook
-);
 
 initSocket(server, allowedOrigins);
 database

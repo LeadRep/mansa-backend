@@ -13,11 +13,13 @@ export interface FullenrichEnrichmentJobAttributes {
   request_payload: Record<string, any> | null;
   result_payload: Record<string, any> | null;
   error_message: string | null;
+  webhook_payload_hash: string | null;
+  processed_lead_ids: string[];
 }
 
 export type FullenrichEnrichmentJobCreationAttributes = Optional<
   FullenrichEnrichmentJobAttributes,
-  "id" | "cost_credits" | "request_payload" | "result_payload" | "error_message"
+  "id" | "cost_credits" | "request_payload" | "result_payload" | "error_message" | "webhook_payload_hash" | "processed_lead_ids"
 >;
 
 export class FullenrichEnrichmentJob extends Model<
@@ -45,6 +47,8 @@ FullenrichEnrichmentJob.init(
     request_payload: { type: DataTypes.JSON, allowNull: true, defaultValue: null },
     result_payload: { type: DataTypes.JSON, allowNull: true, defaultValue: null },
     error_message: { type: DataTypes.TEXT, allowNull: true, defaultValue: null },
+    webhook_payload_hash: { type: DataTypes.STRING, allowNull: true, defaultValue: null },
+    processed_lead_ids: { type: DataTypes.ARRAY(DataTypes.STRING), allowNull: false, defaultValue: [] },
   },
   {
     sequelize: database,
