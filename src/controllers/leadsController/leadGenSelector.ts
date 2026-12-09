@@ -4,6 +4,8 @@ import logger from "../../logger";
 import Users from "../../models/Users";
 import { CustomerPref, LeadsGenerationStatus } from "../../models/CustomerPref";
 import { getLeadGenLogger, withLeadGenContext } from "../../utils/leadGenLogger";
+import { isFullenrichEnabledForUser } from "../../utils/fullenrichModule";
+import { fullenrichLeadGen } from "../fullenrich/fullenrichLeadGen";
 
 export const runLeadGeneration = async (
   userId: string,
@@ -32,13 +34,21 @@ export const runLeadGeneration = async (
           return null;
         }
 
+        const fullenrichEnabled = await isFullenrichEnabledForUser(userId);
+
         log.info(
-          { totalLeads, restart: Boolean(restart), expand: Boolean(expand) },
-          `Lead generation requested, running leadGen ${version}`,
+          {
+            totalLeads,
+            restart: Boolean(restart),
+            expand: Boolean(expand),
+            provider: fullenrichEnabled ? "fullenrich" : "apollo",
+          },
+          `Lead generation requested, running ${fullenrichEnabled ? "Fullenrich" : `leadGen ${version}`} lead search`,
         );
         const startedAt = Date.now();
-        const result =
-          version === "v2"
+        const result = fullenrichEnabled
+          ? await fullenrichLeadGen(userId, totalLeads, restart, expand)
+          : version === "v2"
             ? await leadGenV2(userId, totalLeads, restart, expand)
             : await step2LeadGen(userId, totalLeads, restart);
         log.info(

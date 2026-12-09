@@ -35,7 +35,8 @@ export const loginUser = async (request: Request, response: Response) => {
         {
           model: Organizations,
           as: "organization",
-attributes: ["organization_id", "name", "imModule", "basicModules", "demoAccount", "shareLeads"],
+attributes: ["organization_id", "name", "imModule", "basicModules", "demoAccount", "shareLeads", "fullenrichModule"],
+
           required: false,
         },
       ],

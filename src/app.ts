@@ -21,11 +21,17 @@ import { newUserSequence } from "./utils/services/newUserSequence";
 import pinoLogger from "./logger";
 import { initSocket } from "./utils/socket";
 import {customerPreferenceAllowanceRefresh} from "./utils/services/customerPreferenceAllowanceRefresh";
+import { fullenrichWebhook } from "./controllers/fullenrich/fullenrichController";
 dotenv.config();
 
 const app = express();
 const server = http.createServer(app);
 const port = process.env.APP_PORT || 3000;
+app.post(
+  "/v1/fullenrich/webhook",
+  express.raw({ type: "application/json", limit: "2mb" }),
+  fullenrichWebhook
+);
 app.use(json());
 app.use(urlencoded({ extended: true }));
 const allowedOrigins: string[] = [];
