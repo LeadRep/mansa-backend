@@ -1,0 +1,19 @@
+import express from "express";
+import { userAuth } from "../middlewares/userAuth";
+import {
+  getFullenrichCredits,
+  searchFullenrichPeople,
+  startFullenrichBulkEnrichment,
+  getFullenrichEnrichment,
+  getFullenrichJob,
+} from "../controllers/fullenrich/fullenrichController";
+
+const fullenrichRoutes = express.Router();
+
+fullenrichRoutes.get("/credits", userAuth, getFullenrichCredits);
+fullenrichRoutes.post("/search/people", userAuth, searchFullenrichPeople);
+fullenrichRoutes.post("/enrich/bulk", userAuth, startFullenrichBulkEnrichment);
+fullenrichRoutes.get("/enrich/:enrichmentId", userAuth, getFullenrichEnrichment);
+fullenrichRoutes.get("/jobs/:jobId", userAuth, getFullenrichJob);
+
+export default fullenrichRoutes;

@@ -16,6 +16,7 @@ import { generateCSVLeads } from "../controllers/scripts/generateCSVLeads";
 import sharedRoutes from "./sharedRoutes";
 import blogRoutes from "./blogRoutes";
 import invitationsRoutes from "./invitationsRoutes";
+import fullenrichRoutes from "./fullenrichRoutes";
 
 const indexRoutes = express.Router();
 indexRoutes.get("/", index);
@@ -29,6 +30,7 @@ indexRoutes.use("/admin", adminRoutes);
 indexRoutes.use("/shared", sharedRoutes);
 indexRoutes.use("/blogs", blogRoutes);
 indexRoutes.use("/invitations", invitationsRoutes);
+indexRoutes.use("/fullenrich", fullenrichRoutes);
 
 // SECURITY: Admin-only utility endpoints
 indexRoutes.get("/delete-companies", adminAuth, deleteCompanies);

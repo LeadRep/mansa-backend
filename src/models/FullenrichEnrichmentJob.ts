@@ -1,0 +1,56 @@
+import { DataTypes, Model, Optional } from "sequelize";
+import { database } from "../configs/database/database";
+
+export interface FullenrichEnrichmentJobAttributes {
+  id: string;
+  user_id: string;
+  organization_id: string;
+  lead_ids: string[];
+  enrichment_id: string;
+  name: string;
+  status: string;
+  cost_credits: number | null;
+  request_payload: Record<string, any> | null;
+  result_payload: Record<string, any> | null;
+  error_message: string | null;
+}
+
+export type FullenrichEnrichmentJobCreationAttributes = Optional<
+  FullenrichEnrichmentJobAttributes,
+  "id" | "cost_credits" | "request_payload" | "result_payload" | "error_message"
+>;
+
+export class FullenrichEnrichmentJob extends Model<
+  FullenrichEnrichmentJobAttributes,
+  FullenrichEnrichmentJobCreationAttributes
+> {
+  [x: string]: any;
+}
+
+FullenrichEnrichmentJob.init(
+  {
+    id: {
+      type: DataTypes.UUID,
+      defaultValue: DataTypes.UUIDV4,
+      primaryKey: true,
+      unique: true,
+    },
+    user_id: { type: DataTypes.UUID, allowNull: false },
+    organization_id: { type: DataTypes.UUID, allowNull: false },
+    lead_ids: { type: DataTypes.ARRAY(DataTypes.STRING), allowNull: false, defaultValue: [] },
+    enrichment_id: { type: DataTypes.STRING, allowNull: false, unique: true },
+    name: { type: DataTypes.STRING(255), allowNull: false },
+    status: { type: DataTypes.STRING(50), allowNull: false, defaultValue: "CREATED" },
+    cost_credits: { type: DataTypes.INTEGER, allowNull: true, defaultValue: null },
+    request_payload: { type: DataTypes.JSON, allowNull: true, defaultValue: null },
+    result_payload: { type: DataTypes.JSON, allowNull: true, defaultValue: null },
+    error_message: { type: DataTypes.TEXT, allowNull: true, defaultValue: null },
+  },
+  {
+    sequelize: database,
+    tableName: "FullenrichEnrichmentJobs",
+    timestamps: true,
+  }
+);
+
+export default FullenrichEnrichmentJob;

@@ -39,6 +39,9 @@ import {
   uploadBlogImage,
   getBlogPostAdmin,
 } from "../controllers/blogControllers/adminBlogs";
+import {
+  updateOrganizationFullenrichModule,
+} from "../controllers/adminControllers/organizations";
 
 const adminRoutes = express.Router();
 const uploadTempDir = path.join(__dirname, "../../uploads/tmp");
@@ -142,5 +145,8 @@ adminRoutes.get("/quotas/:organizationId", getOrganizationQuotaDetails);
 adminRoutes.put("/quotas/:organizationId", updateOrganizationQuota);
 adminRoutes.post("/quotas/:organizationId/reset", resetOrganizationQuota);
 adminRoutes.post("/quotas/bulk-update", bulkUpdateQuotas);
+
+// FullEnrich Module Route
+adminRoutes.put("/organizations/:organizationId/module/fullenrich", updateOrganizationFullenrichModule);
 
 export default adminRoutes;
