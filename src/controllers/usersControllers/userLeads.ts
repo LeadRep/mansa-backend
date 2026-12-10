@@ -92,7 +92,9 @@ export const userLeads = async (req: Request, res: Response) => {
           false,
           expand,
           expand ? "user_leads_expand" : "user_leads_fetch"
-        );
+        ).catch((error: unknown) => {
+          logger.error({ err: error, userId }, "Background lead generation failed");
+        });
       }
       return;
     }
