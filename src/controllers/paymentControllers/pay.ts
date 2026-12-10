@@ -282,7 +282,9 @@ export const successPayment = async (
       const userResponse = { ...userDetails?.get(), password: undefined };
 
       sendResponse(response, 200, "Payment Successful", { user: userResponse });
-      runLeadGeneration(userId, 24, false, false, "payment");
+      runLeadGeneration(userId, 24, false, false, "payment").catch((error: unknown) => {
+        logger.error({ err: error, userId }, "Payment lead generation failed");
+      });
       return;
     } else {
       response.json({

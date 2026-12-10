@@ -58,7 +58,7 @@ export const runLeadGeneration = async (
         return result;
       } catch (error) {
         log.error(error, "Error running lead generation");
-        throw error;
+        return null;
       }
     },
   );

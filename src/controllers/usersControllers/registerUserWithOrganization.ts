@@ -139,7 +139,9 @@ export const registerUserWithOrganization = async (req: Request, res: Response) 
         status: SequenceStatus.SENT,
       },
     })
-    runLeadGeneration(userId, 10, false, false, "registration");
+    runLeadGeneration(userId, 10, false, false, "registration").catch((error: unknown) => {
+      logger.error({ err: error, userId }, "Registration lead generation failed");
+    });
     return;
   } catch (error: any) {
     logger.error(error, "User Registration Error:");

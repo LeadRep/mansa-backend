@@ -8,19 +8,34 @@ import { emitLeadUpdate, emitLeadGenerationStatus, emitLeadExpansionPrompt } fro
 import { evaluateLeads } from "../leadGenV2/evaluateLeads";
 import { buildUserLeads } from "../leadGenV2/buildUserLeads";
 import { getLeadGenLogger } from "../../utils/leadGenLogger";
-
-const uniqueStrings = (values: unknown[]): string[] => {
-  const result: string[] = [];
-  for (const value of values) {
-    if (typeof value !== "string") continue;
-    const trimmed = value.trim();
-    if (trimmed && !result.includes(trimmed)) result.push(trimmed);
-  }
-  return result;
-};
+import FullenrichEnrichmentJob from "../../models/FullenrichEnrichmentJob";
+import {
+  normalizeFullenrichCompanySize,
+  resolveFullenrichIndustries,
+} from "../../utils/fullenrichEnums";
 
 const toFilterValues = (values: string[], exactMatch = false) =>
   values.map((value) => ({ value, exact_match: exactMatch, exclude: false }));
+
+const splitFilterValues = (values: unknown[], maxLength = 255): string[] => {
+  const result: string[] = [];
+
+  for (const value of values) {
+    if (typeof value !== "string") continue;
+
+    const candidates = value
+      .split(/[,;\n|]+/)
+      .map((candidate) => candidate.trim())
+      .filter(Boolean);
+
+    for (const candidate of candidates) {
+      const bounded = candidate.slice(0, maxLength).trim();
+      if (bounded && !result.includes(bounded)) result.push(bounded);
+    }
+  }
+
+  return result;
+};
 
 export const buildFullenrichSearchPayload = (customerPref: CustomerPref) => {
   const icp = (customerPref.ICP || {}) as Record<string, any>;
@@ -28,23 +43,37 @@ export const buildFullenrichSearchPayload = (customerPref: CustomerPref) => {
 
   const payload: Record<string, any> = { limit: 100, offset: 0 };
 
-  const titles = uniqueStrings([
+  const titles = splitFilterValues([
     bp.role,
     bp.occupation,
     ...(Array.isArray(bp.responsibilities) ? bp.responsibilities : []),
   ]);
   if (titles.length) payload.current_position_titles = toFilterValues(titles);
 
-  const locations = uniqueStrings([
+  const locations = splitFilterValues([
     bp.locations,
     icp.geographical_focus,
   ]);
   if (locations.length) payload.person_locations = toFilterValues(locations);
 
-  const seniorities = uniqueStrings([
+  const seniorities = splitFilterValues([
     bp.buying_power,
   ]).filter((value) => /owner|founder|c.?level|partner|vp|head|director|senior|manager|entry/i.test(value));
   if (seniorities.length) payload.current_position_seniority_level = toFilterValues(seniorities);
+
+  const industries = resolveFullenrichIndustries(icp.industry);
+  if (industries.length) {
+    payload.current_company_industries = industries.map((value) => ({
+      value,
+      exact_match: false,
+      exclude: false,
+    }));
+  }
+
+  const headcounts = normalizeFullenrichCompanySize(icp.company_size);
+  if (headcounts.length) {
+    payload.current_company_headcounts = headcounts;
+  }
 
   return payload;
 };
@@ -80,6 +109,83 @@ const normalizeFullenrichPerson = (person: any) => {
     city: person.location?.city || companyLocation.city || null,
     country: person.location?.country || companyLocation.country || null,
   };
+};
+
+const startBulkEnrichmentForLeads = async (
+  userId: string,
+  organizationId: string,
+  leads: any[],
+  log: ReturnType<typeof getLeadGenLogger>
+) => {
+  const webhookUrl = process.env.FULLENRICH_WEBHOOK_URL;
+  if (!webhookUrl) {
+    log.warn({ provider: "fullenrich", userId }, "Fullenrich webhook URL is not configured; skipping bulk enrichment");
+    return;
+  }
+
+  for (let offset = 0; offset < leads.length; offset += 100) {
+    const batch = leads.slice(offset, offset + 100);
+    const data = batch.map((lead: any) => {
+      const organization = lead.organization && typeof lead.organization === "object"
+        ? lead.organization
+        : {};
+
+      return {
+        ...(lead.first_name ? { first_name: lead.first_name } : {}),
+        ...(lead.last_name ? { last_name: lead.last_name } : {}),
+        ...(organization.domain ? { domain: organization.domain } : {}),
+        ...(organization.name ? { company_name: organization.name } : {}),
+        ...(lead.linkedin_url ? { linkedin_url: lead.linkedin_url } : {}),
+        enrich_fields: [
+          "contact.work_emails",
+          "contact.personal_emails",
+          "contact.phones",
+        ],
+        custom: {
+          user_id: String(userId),
+          organization_id: String(organizationId),
+          lead_id: String(lead.id),
+        },
+      };
+    });
+
+    const payload = {
+      name: `Lead generation enrichment ${userId}`,
+      webhook_url: webhookUrl,
+      data,
+    };
+
+    try {
+      const response = await fullenrichService.startBulkEnrichment(payload);
+      const enrichmentId = response.data?.enrichment_id;
+      if (!enrichmentId) throw new Error("Fullenrich did not return an enrichment_id");
+
+      await FullenrichEnrichmentJob.create({
+        user_id: userId,
+        organization_id: organizationId,
+        lead_ids: batch.map((lead: any) => String(lead.id)),
+        enrichment_id: enrichmentId,
+        name: payload.name,
+        status: "CREATED",
+        request_payload: payload,
+      });
+
+      log.info(
+        { provider: "fullenrich", enrichmentId, leadCount: batch.length },
+        "Fullenrich bulk enrichment started for created leads"
+      );
+    } catch (error: any) {
+      log.error(
+        {
+          provider: "fullenrich",
+          status: error?.status ?? null,
+          message: error?.message ?? "Bulk enrichment failed",
+          leadCount: batch.length,
+        },
+        "Failed to start Fullenrich bulk enrichment"
+      );
+    }
+  }
 };
 
 export const fullenrichLeadGen = async (
@@ -208,6 +314,15 @@ export const fullenrichLeadGen = async (
       });
     }
 
+    // if (createdLeads.length && user?.organization_id) {
+    //   await startBulkEnrichmentForLeads(
+    //     userId,
+    //     user.organization_id,
+    //     createdLeads,
+    //     log
+    //   );
+    // }
+
     log.info(
       { provider: "fullenrich", created: createdLeads.length, durationMs: Date.now() - startedAt },
       "Fullenrich lead generation completed"
@@ -224,11 +339,27 @@ export const fullenrichLeadGen = async (
       { leadsGenerationStatus: LeadsGenerationStatus.FAILED },
       { where: { userId } }
     );
-    logger.error(error, "Fullenrich lead generation failed:");
+
+    const providerMessage =
+      typeof error?.message === "string" && !/authorization|bearer|api.?key/i.test(error.message)
+        ? error.message
+        : "Fullenrich lead generation failed";
+
+    logger.error(
+      {
+        provider: "fullenrich",
+        status: error?.status ?? null,
+        code: error?.code ?? null,
+        message: providerMessage,
+        userId,
+      },
+      "Fullenrich lead generation failed"
+    );
+
     emitLeadGenerationStatus(userId, {
       status: "failed",
-      message: error?.message || "Fullenrich lead generation failed",
+      message: providerMessage,
     });
-    throw error;
+    return null;
   }
 };
