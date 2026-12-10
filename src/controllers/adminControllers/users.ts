@@ -164,3 +164,36 @@ export const createAdmin = async (req: Request, res: Response) => {
         sendResponse(res, 500, "Internal server error", null, error.message);
     }
 };
+
+export const updateOrganizationFullenrichModule = async (
+    req: Request,
+    res: Response
+) => {
+    try {
+        const { organizationId } = req.params;
+        const enabled = req.body?.enabled;
+
+        if (typeof enabled !== "boolean") {
+            sendResponse(res, 400, "enabled must be a boolean", null);
+            return;
+        }
+
+        const organization = await Organizations.findByPk(organizationId);
+        if (!organization) {
+            sendResponse(res, 404, "Organization not found", null);
+            return;
+        }
+
+        await organization.update({ fullenrichModule: enabled });
+
+        sendResponse(res, 200, "Fullenrich module updated", {
+            organization: {
+                organization_id: organization.organization_id,
+                fullenrichModule: Boolean(organization.fullenrichModule),
+            },
+        });
+    } catch (error: any) {
+        logger.error(error, "Error updating organization Fullenrich module:");
+        sendResponse(res, 500, "Internal server error", null, error.message);
+    }
+};
