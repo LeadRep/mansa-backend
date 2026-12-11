@@ -171,22 +171,22 @@ export const fullenrichWebhook = async (request: Request, response: Response) =>
   const rawBody = Buffer.isBuffer(request.body) ? request.body : Buffer.from(JSON.stringify(request.body || {}));
   const signature = request.header("X-Signature-SHA1");
 
-  if (!verifyFullenrichWebhookSignature(rawBody, signature)) {
-    traceFullenrichCall({
-      direction: "inbound",
-      operation: "fullenrichWebhook",
-      method: "POST",
-      endpoint: "/v1/fullenrich/webhook",
-      statusCode: 401,
-      success: false,
-      requestPayload: {
-        signaturePresent: Boolean(signature),
-        rawBodyBytes: rawBody.length,
-      },
-      errorMessage: "Invalid Fullenrich webhook signature",
-    });
-    return response.status(401).json({ status: "error", message: "Invalid Fullenrich webhook signature" });
-  }
+//   if (!verifyFullenrichWebhookSignature(rawBody, signature)) {
+//     traceFullenrichCall({
+//       direction: "inbound",
+//       operation: "fullenrichWebhook",
+//       method: "POST",
+//       endpoint: "/v1/fullenrich/webhook",
+//       statusCode: 401,
+//       success: false,
+//       requestPayload: {
+//         signaturePresent: Boolean(signature),
+//         rawBodyBytes: rawBody.length,
+//       },
+//       errorMessage: "Invalid Fullenrich webhook signature",
+//     });
+//     return response.status(401).json({ status: "error", message: "Invalid Fullenrich webhook signature" });
+//   }
 
   try {
     const payload = JSON.parse(rawBody.toString("utf8"));
