@@ -1,6 +1,7 @@
 import express from "express";
 import { userAuth } from "../middlewares/userAuth";
 import {
+  getFullenrichIndustries,
   getFullenrichCredits,
   searchFullenrichPeople,
   startFullenrichBulkEnrichment,
@@ -10,6 +11,7 @@ import {
 
 const fullenrichRoutes = express.Router();
 
+fullenrichRoutes.get("/industries", getFullenrichIndustries);
 fullenrichRoutes.get("/credits", userAuth, getFullenrichCredits);
 fullenrichRoutes.post("/search/people", userAuth, searchFullenrichPeople);
 fullenrichRoutes.post("/enrich/bulk", userAuth, startFullenrichBulkEnrichment);

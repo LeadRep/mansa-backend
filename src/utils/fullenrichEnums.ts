@@ -16,7 +16,7 @@ const normalizeKey = (value: unknown): string => {
     .replace(/\s+/g, " ");
 };
 
-const CANONICAL_INDUSTRIES = [
+export const CANONICAL_INDUSTRIES = [
   "Import & Export",
   "Think Tanks",
   "Environmental Services",
@@ -183,8 +183,9 @@ export const splitIndustryValues = (value: unknown): string[] => {
 
   for (const rawValue of rawValues) {
     if (typeof rawValue !== "string") continue;
-    const candidates = rawValue
-      .split(/[,;\n|]+/)
+    const trimmedValue = rawValue.trim();
+    const isCanonicalValue = canonicalByKey.has(normalizeKey(trimmedValue));
+    const candidates = (isCanonicalValue ? [trimmedValue] : trimmedValue.split(/[,;\n|]+/))
       .map((candidate) => candidate.trim())
       .filter(Boolean);
 

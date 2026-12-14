@@ -10,6 +10,10 @@ import FullenrichApiTrace from "../../models/FullenrichApiTrace";
 import { traceFullenrichCall } from "../../utils/fullEnrichTrace";
 import { database } from "../../configs/database/database";
 import { Leads } from "../../models/Leads";
+import { CANONICAL_INDUSTRIES } from "../../utils/fullenrichEnums";
+
+export const getFullenrichIndustries = async (_request: Request, response: Response) =>
+  sendResponse(response, 200, "Fullenrich industries fetched", CANONICAL_INDUSTRIES);
 
 const requireFullenrich = async (request: Request, response: Response) => {
   const userId = request.user?.id;
