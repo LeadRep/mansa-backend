@@ -7,6 +7,7 @@ import { registerUserWithOrganization } from "../controllers/usersControllers/re
 import { loginUser } from "../controllers/usersControllers/loginUser";
 import { classifyLeads } from "../controllers/usersControllers/classifyLeads";
 import { userLeads } from "../controllers/usersControllers/userLeads";
+import { getUserLeadReveals } from "../controllers/usersControllers/userLeadReveals";
 import { userAuth } from "../middlewares/userAuth";
 import { payment, successPayment } from "../controllers/paymentControllers/pay";
 import { autologin } from "../controllers/usersControllers/autologin";
@@ -114,6 +115,7 @@ usersRoutes.post("/autologin", autologin);
 usersRoutes.post("/forgot-password", forgotPassword);
 usersRoutes.post("/reset-password", resetPassword);
 usersRoutes.get("/leads", userAuth, userLeads);
+usersRoutes.get("/leads/revealed", userAuth, getUserLeadReveals);
 usersRoutes.get("/companies", userAuth, userCompanies);
 usersRoutes.get("/companies/filter-options", userAuth, userCompanyFilterOptions);
 usersRoutes.get("/companies/:companyId/people", userAuth, searchCompanyPeople);
