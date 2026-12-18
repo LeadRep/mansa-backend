@@ -15,11 +15,23 @@ export interface FullenrichEnrichmentJobAttributes {
   error_message: string | null;
   webhook_payload_hash: string | null;
   processed_lead_ids: string[];
+  release_requested_at: Date | null;
+  release_request_id: string | null;
+  release_lead_ids: string[];
 }
 
 export type FullenrichEnrichmentJobCreationAttributes = Optional<
   FullenrichEnrichmentJobAttributes,
-  "id" | "cost_credits" | "request_payload" | "result_payload" | "error_message" | "webhook_payload_hash" | "processed_lead_ids"
+  | "id"
+  | "cost_credits"
+  | "request_payload"
+  | "result_payload"
+  | "error_message"
+  | "webhook_payload_hash"
+  | "processed_lead_ids"
+  | "release_requested_at"
+  | "release_request_id"
+  | "release_lead_ids"
 >;
 
 export class FullenrichEnrichmentJob extends Model<
@@ -49,6 +61,9 @@ FullenrichEnrichmentJob.init(
     error_message: { type: DataTypes.TEXT, allowNull: true, defaultValue: null },
     webhook_payload_hash: { type: DataTypes.STRING, allowNull: true, defaultValue: null },
     processed_lead_ids: { type: DataTypes.ARRAY(DataTypes.STRING), allowNull: false, defaultValue: [] },
+    release_requested_at: { type: DataTypes.DATE, allowNull: true, defaultValue: null },
+    release_request_id: { type: DataTypes.UUID, allowNull: true, defaultValue: null },
+    release_lead_ids: { type: DataTypes.ARRAY(DataTypes.STRING), allowNull: false, defaultValue: [] },
   },
   {
     sequelize: database,

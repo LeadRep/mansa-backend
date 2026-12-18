@@ -5,6 +5,10 @@ import { Leads, LeadStatus } from "../../models/Leads";
 import { JwtPayload } from "jsonwebtoken";
 import logger from "../../logger";
 import {aiService} from "../../utils/http/services/aiService";
+import {
+  getRevealedLeadIdSet,
+  serializeLeadContactInfo,
+} from "../../utils/revealedLeadContacts";
 
 dotenv.config();
 
@@ -47,10 +51,19 @@ Return only a JSON array.`,
 
     // Fetch leads from DB
     const leads = await Leads.findAll({
-      where: { id: ids },
+      where: { id: ids, owner_id: userId, status: LeadStatus.NEW },
     });
 
-    sendResponse(response, 200, "success", leads);
+    const revealedLeadIds = await getRevealedLeadIdSet(
+      userId,
+      leads.map((lead) => lead.id)
+    );
+    sendResponse(
+      response,
+      200,
+      "success",
+      leads.map((lead) => serializeLeadContactInfo(lead, revealedLeadIds))
+    );
     return;
   } catch (error: any) {
     logger.error(error, "Error in leadSearch controller");
