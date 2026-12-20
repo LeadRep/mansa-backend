@@ -1,3 +1,4 @@
+import crypto from "crypto";
 import { CustomerPref, LeadsGenerationStatus } from "../../models/CustomerPref";
 import { Leads, LeadStatus } from "../../models/Leads";
 import Users from "../../models/Users";
@@ -13,6 +14,11 @@ import {
   normalizeFullenrichCompanySize,
   resolveFullenrichIndustries,
 } from "../../utils/fullenrichEnums";
+import { isFullenrichPhoneEnrichmentDisabled } from "../../utils/fullenrichConfig";
+import {
+  confirmFullenrichJobStart,
+  failFullenrichJobStart,
+} from "../../utils/fullenrichIngestion";
 
 const toFilterValues = (values: string[], exactMatch = false) =>
   values.map((value) => ({ value, exact_match: exactMatch, exclude: false }));
@@ -111,7 +117,7 @@ const normalizeFullenrichPerson = (person: any) => {
   };
 };
 
-const startBulkEnrichmentForLeads = async (
+export const startBulkEnrichmentForLeads = async (
   userId: string,
   organizationId: string,
   leads: any[],
@@ -120,11 +126,21 @@ const startBulkEnrichmentForLeads = async (
   const webhookUrl = process.env.FULLENRICH_WEBHOOK_URL;
   if (!webhookUrl) {
     log.warn({ provider: "fullenrich", userId }, "Fullenrich webhook URL is not configured; skipping bulk enrichment");
+    await FullenrichEnrichmentJob.create({
+      user_id: userId,
+      organization_id: organizationId,
+      lead_ids: leads.map((lead: any) => String(lead.id)),
+      enrichment_id: `failed-${crypto.randomUUID()}`,
+      name: `Lead generation enrichment ${userId}`,
+      status: "FAILED",
+      error_message: "Fullenrich webhook URL is not configured",
+    });
     return;
   }
 
   for (let offset = 0; offset < leads.length; offset += 100) {
     const batch = leads.slice(offset, offset + 100);
+    const jobId = crypto.randomUUID();
     const data = batch.map((lead: any) => {
       const organization = lead.organization && typeof lead.organization === "object"
         ? lead.organization
@@ -138,52 +154,69 @@ const startBulkEnrichmentForLeads = async (
         ...(lead.linkedin_url ? { linkedin_url: lead.linkedin_url } : {}),
         enrich_fields: [
           "contact.work_emails",
-          "contact.personal_emails",
-          "contact.phones",
+          ...(!isFullenrichPhoneEnrichmentDisabled() ? ["contact.phones"] : []),
         ],
         custom: {
           user_id: String(userId),
           organization_id: String(organizationId),
           lead_id: String(lead.id),
+          job_id: jobId,
         },
       };
     });
 
     const payload = {
-      name: `Lead generation enrichment ${userId}`,
+      name: `Lead generation enrichment ${userId} [job:${jobId}]`,
       webhook_url: webhookUrl,
       data,
     };
+
+    const job = await FullenrichEnrichmentJob.create({
+      id: jobId,
+      user_id: userId,
+      organization_id: organizationId,
+      lead_ids: batch.map((lead: any) => String(lead.id)),
+      enrichment_id: `starting-${crypto.randomUUID()}`,
+      name: payload.name,
+      status: "STARTING",
+      request_payload: payload,
+    });
 
     try {
       const response = await fullenrichService.startBulkEnrichment(payload);
       const enrichmentId = response.data?.enrichment_id;
       if (!enrichmentId) throw new Error("Fullenrich did not return an enrichment_id");
 
-      await FullenrichEnrichmentJob.create({
-        user_id: userId,
-        organization_id: organizationId,
-        lead_ids: batch.map((lead: any) => String(lead.id)),
-        enrichment_id: enrichmentId,
-        name: payload.name,
-        status: "CREATED",
-        request_payload: payload,
-      });
+      await confirmFullenrichJobStart(
+        job.id,
+        enrichmentId,
+        response.data?.status || "CREATED",
+        (
+          typeof response.data?.cost?.credits === "number"
+            ? response.data.cost.credits
+            : null
+        )
+      );
 
       log.info(
         { provider: "fullenrich", enrichmentId, leadCount: batch.length },
         "Fullenrich bulk enrichment started for created leads"
       );
     } catch (error: any) {
+      const errorMessage =
+        typeof error?.message === "string"
+          ? error.message
+          : "Fullenrich bulk enrichment failed";
       log.error(
         {
           provider: "fullenrich",
           status: error?.status ?? null,
-          message: error?.message ?? "Bulk enrichment failed",
+          message: errorMessage,
           leadCount: batch.length,
         },
         "Failed to start Fullenrich bulk enrichment"
       );
+      await failFullenrichJobStart(job.id, errorMessage);
     }
   }
 };
@@ -298,6 +331,17 @@ export const fullenrichLeadGen = async (
 
     const createdLeads = await Leads.bulkCreate(leadsToCreate, { returning: true });
 
+    if (createdLeads.length) {
+      if (user?.organization_id) {
+        await startBulkEnrichmentForLeads(
+          userId,
+          user.organization_id,
+          createdLeads,
+          log
+        );
+      }
+    }
+
     customerPref.leadsGenerationStatus = LeadsGenerationStatus.COMPLETED;
     await customerPref.save();
 
@@ -313,15 +357,6 @@ export const fullenrichLeadGen = async (
         totalLeads,
       });
     }
-
-    // if (createdLeads.length && user?.organization_id) {
-    //   await startBulkEnrichmentForLeads(
-    //     userId,
-    //     user.organization_id,
-    //     createdLeads,
-    //     log
-    //   );
-    // }
 
     log.info(
       { provider: "fullenrich", created: createdLeads.length, durationMs: Date.now() - startedAt },

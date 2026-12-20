@@ -68,5 +68,19 @@ npm run apollo:refresh:enqueue -- --runId="$RUN_ID" --requestedBy="ops" --all=tr
 - `apply` uses payload hash short-circuiting: unchanged payloads skip field-level updates.
 - Run `fetch` again for the same `runId` if some jobs were marked retryable and are waiting on `next_retry_at`.
 
+## FullEnrich lead visibility
 
+Leads without FullEnrich jobs retain their existing contacts and are excluded
+from **Enrich all**. Leads with FullEnrich jobs remain masked until revealed.
 
+## Known gaps
+
+After enrichment saves contacts, a user can bypass contact masking by creating a
+share link: [shareLeads.ts](src/controllers/usersControllers/shareLeads.ts)
+archives raw contacts, and
+[viewSharedLeads.ts](src/controllers/sharedControllers/viewSharedLeads.ts)
+returns them without checking reveal grants. The AI `get_lead_by_id` tool in
+[agentTools.ts](src/utils/services/ai/agentTools.ts) also returns raw email and
+phone values.
+
+Apply the same reveal policy to shared snapshots, shared responses, and AI reads.

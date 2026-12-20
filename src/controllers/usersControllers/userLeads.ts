@@ -5,6 +5,7 @@ import Users from "../../models/Users";
 import { CustomerPref, LeadsGenerationStatus } from "../../models/CustomerPref";
 import logger from "../../logger";
 import { runLeadGeneration } from "../leadsController/leadGenSelector";
+import { serializeLeadContactsForUser } from "../../utils/revealedLeadContacts";
 
 // Tracks users whose FAILED generation has already been auto-retried, so a
 // persistently failing run is retried at most once per failure episode rather
@@ -35,6 +36,7 @@ export const userLeads = async (req: Request, res: Response) => {
     if (userLeads.length > maxLeads) {
       userLeads = userLeads.slice(0, maxLeads);
     }
+    const leadsForResponse = await serializeLeadContactsForUser(userId, userLeads);
 
     const needsMoreLeads = userLeads.length < maxLeads;
 
@@ -77,7 +79,7 @@ export const userLeads = async (req: Request, res: Response) => {
           : undefined;
 
       const responsePayload = {
-        leads: userLeads,
+        leads: leadsForResponse,
         needsExpansion: false,
         missingCount: maxLeads - userLeads.length,
         message,
@@ -100,7 +102,7 @@ export const userLeads = async (req: Request, res: Response) => {
     }
 
     const responsePayload = {
-      leads: userLeads.slice(0, maxLeads),
+      leads: leadsForResponse,
       needsExpansion: false,
       missingCount: 0,
     };
