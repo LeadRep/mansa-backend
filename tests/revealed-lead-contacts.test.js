@@ -8,7 +8,6 @@ const { CustomerPref } = require('../dist/models/CustomerPref');
 const { Leads } = require('../dist/models/Leads');
 const Job = require('../dist/models/FullenrichEnrichmentJob').default;
 const Reveal = require('../dist/models/UserLeadReveal').default;
-const fullenrichModule = require('../dist/utils/fullenrichModule');
 const { serializeLeadContactsForUser } = require('../dist/utils/revealedLeadContacts');
 const { userLeads } = require('../dist/controllers/usersControllers/userLeads');
 const { leadsPrompt } = require('../dist/controllers/aiControllers/leadPrompt');
@@ -20,7 +19,6 @@ const lead = (id) => ({
 });
 
 test('Apollo leads retain contacts without reveal grants', async (t) => {
-  t.mock.method(fullenrichModule, 'isFullenrichEnabledForUser', async () => false);
   t.mock.method(Job, 'findAll', async ({ where }) => {
     assert.equal(where.user_id, 'user-1');
     assert.deepEqual(where.lead_ids[Op.overlap], ['apollo']);
@@ -30,30 +28,27 @@ test('Apollo leads retain contacts without reveal grants', async (t) => {
     throw new Error('No reveal lookup is needed for unprotected leads');
   });
   assert.deepEqual(await serializeLeadContactsForUser('user-1', [lead('apollo')]), [
-    { id: 'apollo', email: 'apollo@example.org', phone: '123' },
+    { id: 'apollo', email: 'apollo@example.org', phone: '123', fullenrich_managed: false },
   ]);
 });
 
-test('Fullenrich users see contacts only for revealed leads', async (t) => {
-  t.mock.method(fullenrichModule, 'isFullenrichEnabledForUser', async () => true);
-  t.mock.method(Job, 'findAll', async () => {
-    throw new Error('Enabled organizations protect all current leads');
-  });
+test('job-backed leads remain masked until revealed while jobless leads stay visible', async (t) => {
+  t.mock.method(Job, 'findAll', async () => [{ lead_ids: ['hidden', 'revealed'] }]);
   t.mock.method(Reveal, 'findAll', async ({ where }) => {
     assert.equal(where.user_id, 'user-1');
     assert.deepEqual(where.lead_id[Op.in], ['hidden', 'revealed']);
     return [{ lead_id: 'revealed' }];
   });
   assert.deepEqual(await serializeLeadContactsForUser('user-1', [
-    lead('hidden'), lead('revealed'),
+    lead('hidden'), lead('revealed'), lead('legacy'),
   ]), [
-    { id: 'hidden', email: null, phone: null },
-    { id: 'revealed', email: 'revealed@example.org', phone: '123' },
+    { id: 'hidden', email: null, phone: null, fullenrich_managed: true },
+    { id: 'revealed', email: 'revealed@example.org', phone: '123', fullenrich_managed: true },
+    { id: 'legacy', email: 'legacy@example.org', phone: '123', fullenrich_managed: false },
   ]);
 });
 
 test('old Fullenrich jobs remain protected after switching providers', async (t) => {
-  t.mock.method(fullenrichModule, 'isFullenrichEnabledForUser', async () => false);
   t.mock.method(Job, 'findAll', async () => [
     { lead_ids: ['fullenrich-hidden', 'fullenrich-revealed'] },
   ]);
@@ -64,22 +59,20 @@ test('old Fullenrich jobs remain protected after switching providers', async (t)
   assert.deepEqual(await serializeLeadContactsForUser('user-1', [
     lead('apollo'), lead('fullenrich-hidden'), lead('fullenrich-revealed'),
   ]), [
-    { id: 'apollo', email: 'apollo@example.org', phone: '123' },
-    { id: 'fullenrich-hidden', email: null, phone: null },
-    { id: 'fullenrich-revealed', email: 'fullenrich-revealed@example.org', phone: '123' },
+    { id: 'apollo', email: 'apollo@example.org', phone: '123', fullenrich_managed: false },
+    { id: 'fullenrich-hidden', email: null, phone: null, fullenrich_managed: true },
+    { id: 'fullenrich-revealed', email: 'fullenrich-revealed@example.org', phone: '123', fullenrich_managed: true },
   ]);
 });
 
 test('provider lookup failures do not expose contacts', async (t) => {
-  t.mock.method(fullenrichModule, 'isFullenrichEnabledForUser', async () => false);
   t.mock.method(Job, 'findAll', async () => { throw new Error('database unavailable'); });
   await assert.rejects(serializeLeadContactsForUser('user-1', [lead('hidden')]), /database unavailable/);
 });
 
 test('lead list and prompt responses enforce the same provider-aware policy', async (t) => {
-  let enabled = false;
-  t.mock.method(fullenrichModule, 'isFullenrichEnabledForUser', async () => enabled);
-  t.mock.method(Job, 'findAll', async () => []);
+  let managed = false;
+  t.mock.method(Job, 'findAll', async () => managed ? [{ lead_ids: ['lead-1'] }] : []);
   t.mock.method(Reveal, 'findAll', async () => []);
   t.mock.method(Users, 'findOne', async () => ({}));
   t.mock.method(CustomerPref, 'findOne', async () => ({ leadsGenerationStatus: 'completed' }));
@@ -91,18 +84,19 @@ test('lead list and prompt responses enforce the same provider-aware policy', as
     json(payload) { this.body = payload; return this; },
   });
   const request = { user: { id: 'user-1' }, query: {}, body: { keyword: 'sales' } };
-  for (enabled of [false, true]) {
+  for (managed of [false, true]) {
     const listResponse = response();
     const promptResponse = response();
     await userLeads(request, listResponse);
     await leadsPrompt(request, promptResponse);
     assert.equal(listResponse.statusCode, 200);
     assert.equal(promptResponse.statusCode, 200);
-    const expectedEmail = enabled ? null : 'lead-1@example.org';
-    const expectedPhone = enabled ? null : '123';
+    const expectedEmail = managed ? null : 'lead-1@example.org';
+    const expectedPhone = managed ? null : '123';
     for (const result of [listResponse.body.data.leads[0], promptResponse.body.data[0]]) {
       assert.equal(result.email, expectedEmail);
       assert.equal(result.phone, expectedPhone);
+      assert.equal(result.fullenrich_managed, managed);
     }
   }
 });

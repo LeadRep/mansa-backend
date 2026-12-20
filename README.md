@@ -68,6 +68,11 @@ npm run apollo:refresh:enqueue -- --runId="$RUN_ID" --requestedBy="ops" --all=tr
 - `apply` uses payload hash short-circuiting: unchanged payloads skip field-level updates.
 - Run `fetch` again for the same `runId` if some jobs were marked retryable and are waiting on `next_retry_at`.
 
+## FullEnrich lead visibility
+
+Leads without FullEnrich jobs retain their existing contacts and are excluded
+from **Enrich all**. Leads with FullEnrich jobs remain masked until revealed.
+
 ## Known gaps
 
 After enrichment saves contacts, a user can bypass contact masking by creating a

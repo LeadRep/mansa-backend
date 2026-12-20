@@ -1,7 +1,6 @@
 import { Op } from "sequelize";
 import FullenrichEnrichmentJob from "../models/FullenrichEnrichmentJob";
 import UserLeadReveal from "../models/UserLeadReveal";
-import { isFullenrichEnabledForUser } from "./fullenrichModule";
 
 type LeadRecord = {
   toJSON: () => object;
@@ -22,6 +21,21 @@ export const getRevealedLeadIdSet = async (
   });
 
   return new Set(reveals.map((reveal) => reveal.lead_id));
+};
+
+export const getFullenrichManagedLeadIdSet = async (
+  userId: string,
+  leadIds: string[]
+): Promise<Set<string>> => {
+  if (leadIds.length === 0) return new Set();
+  const jobs = await FullenrichEnrichmentJob.findAll({
+    attributes: ["lead_ids"],
+    where: {
+      user_id: userId,
+      lead_ids: { [Op.overlap]: [...new Set(leadIds)] },
+    },
+  });
+  return new Set(jobs.flatMap((job) => job.lead_ids || []));
 };
 
 export const serializeLeadContactInfo = (
@@ -56,26 +70,17 @@ export const serializeLeadContactsForUser = async (
   const leadIds = serializedLeads
     .map(({ data }) => data.id)
     .filter((id): id is string => typeof id === "string");
-  const fullenrichEnabled = await isFullenrichEnabledForUser(userId);
-  const protectedLeadIds = fullenrichEnabled
-    ? new Set(leadIds)
-    : new Set(
-        (await FullenrichEnrichmentJob.findAll({
-          attributes: ["lead_ids"],
-          where: {
-            user_id: userId,
-            lead_ids: { [Op.overlap]: leadIds },
-          },
-        })).flatMap((job) => job.lead_ids || [])
-      );
+  const protectedLeadIds = await getFullenrichManagedLeadIdSet(userId, leadIds);
   const revealedLeadIds = await getRevealedLeadIdSet(
     userId,
     leadIds.filter((leadId) => protectedLeadIds.has(leadId))
   );
 
-  return serializedLeads.map(({ lead, data }) =>
-    typeof data.id !== "string" || protectedLeadIds.has(data.id)
-      ? serializeLeadContactInfo(lead, revealedLeadIds)
-      : data
-  );
+  return serializedLeads.map(({ lead, data }) => {
+    const managed = typeof data.id !== "string" || protectedLeadIds.has(data.id);
+    return {
+      ...(managed ? serializeLeadContactInfo(lead, revealedLeadIds) : data),
+      fullenrich_managed: managed,
+    };
+  });
 };

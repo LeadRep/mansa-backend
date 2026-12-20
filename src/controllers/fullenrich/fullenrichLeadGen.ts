@@ -331,9 +331,6 @@ export const fullenrichLeadGen = async (
 
     const createdLeads = await Leads.bulkCreate(leadsToCreate, { returning: true });
 
-    customerPref.leadsGenerationStatus = LeadsGenerationStatus.COMPLETED;
-    await customerPref.save();
-
     if (createdLeads.length) {
       if (user?.organization_id) {
         await startBulkEnrichmentForLeads(
@@ -343,6 +340,12 @@ export const fullenrichLeadGen = async (
           log
         );
       }
+    }
+
+    customerPref.leadsGenerationStatus = LeadsGenerationStatus.COMPLETED;
+    await customerPref.save();
+
+    if (createdLeads.length) {
       emitLeadUpdate(userId, { leadIds: createdLeads.map((lead) => lead.id) });
     }
 

@@ -9,6 +9,8 @@ const Reveal = require('../dist/models/UserLeadReveal').default;
 const { fullenrichService } = require('../dist/utils/http/services/fullenrichService');
 const { ingestFullenrichResult, refreshPendingFullenrichJob } = require('../dist/utils/fullenrichIngestion');
 const { completeFullenrichReleaseRequest } = require('../dist/utils/fullenrichRelease');
+const fullenrichModule = require('../dist/utils/fullenrichModule');
+const { getFullenrichJob, getFullenrichJobsForLeads } = require('../dist/controllers/fullenrich/fullenrichController');
 
 const transaction = { LOCK: { UPDATE: 'UPDATE' } };
 const record = (id, email) => ({
@@ -203,4 +205,62 @@ test('unexpected provider errors remain visible to the caller', async (t) => {
     throw new Error('provider unavailable');
   });
   await assert.rejects(refreshPendingFullenrichJob(job), /provider unavailable/);
+});
+
+test('both job endpoints wait for ingestion before reporting missing fields as not found', async (t) => {
+  const job = {
+    ...makeJob(),
+    status: 'FINISHED',
+    release_request_id: null,
+    release_lead_ids: [],
+    request_payload: {
+      data: [
+        { custom: { lead_id: 'lead-1' }, enrich_fields: ['contact.work_emails', 'contact.phones'] },
+        { custom: { lead_id: 'lead-2' }, enrich_fields: ['contact.work_emails'] },
+      ],
+    },
+  };
+  t.mock.method(fullenrichModule, 'isFullenrichEnabledForUser', async () => true);
+  t.mock.method(fullenrichModule, 'getUserFullenrichOrganization', async () => ({ organization_id: 'org-1' }));
+  t.mock.method(Job, 'findOne', async () => job);
+  t.mock.method(Job, 'findAll', async ({ attributes }) => {
+    assert.ok(attributes.includes('results_ingested_at'));
+    return [job];
+  });
+  t.mock.method(Leads, 'findAll', async () => [
+    { id: 'lead-1', email: 'first@example.org', phone: null },
+    { id: 'lead-2', email: null, phone: null },
+  ]);
+  t.mock.method(Reveal, 'findAll', async () => []);
+  const request = {
+    user: { id: 'user-1' },
+    params: { jobId: job.id },
+    query: { leadIds: job.lead_ids.join(',') },
+  };
+  const response = () => ({
+    status(code) { this.statusCode = code; return this; },
+    json(body) { this.body = body; return this; },
+  });
+
+  for (const [status, ingestedAt, missingState] of [
+    ['FINISHED', null, 'Searching'],
+    ['FINISHED', new Date(), 'Not found'],
+    ['FAILED', null, 'Failed'],
+    ['IN_PROGRESS', null, 'Searching'],
+  ]) {
+    job.status = status;
+    job.results_ingested_at = ingestedAt;
+    const single = response();
+    const list = response();
+    await getFullenrichJob(request, single);
+    await getFullenrichJobsForLeads(request, list);
+    assert.equal(single.statusCode, 200);
+    assert.equal(list.statusCode, 200);
+    for (const result of [single.body.data, list.body.data[0]]) {
+      assert.deepEqual(result.requested_fields, [
+        { lead_id: 'lead-1', fields: { email: 'Found', phone: missingState } },
+        { lead_id: 'lead-2', fields: { email: missingState, phone: 'Not searched' } },
+      ]);
+    }
+  }
 });
