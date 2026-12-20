@@ -15,6 +15,10 @@ import {
   resolveFullenrichIndustries,
 } from "../../utils/fullenrichEnums";
 import { isFullenrichPhoneEnrichmentDisabled } from "../../utils/fullenrichConfig";
+import {
+  confirmFullenrichJobStart,
+  failFullenrichJobStart,
+} from "../../utils/fullenrichIngestion";
 
 const toFilterValues = (values: string[], exactMatch = false) =>
   values.map((value) => ({ value, exact_match: exactMatch, exclude: false }));
@@ -113,7 +117,7 @@ const normalizeFullenrichPerson = (person: any) => {
   };
 };
 
-const startBulkEnrichmentForLeads = async (
+export const startBulkEnrichmentForLeads = async (
   userId: string,
   organizationId: string,
   leads: any[],
@@ -136,6 +140,7 @@ const startBulkEnrichmentForLeads = async (
 
   for (let offset = 0; offset < leads.length; offset += 100) {
     const batch = leads.slice(offset, offset + 100);
+    const jobId = crypto.randomUUID();
     const data = batch.map((lead: any) => {
       const organization = lead.organization && typeof lead.organization === "object"
         ? lead.organization
@@ -155,17 +160,19 @@ const startBulkEnrichmentForLeads = async (
           user_id: String(userId),
           organization_id: String(organizationId),
           lead_id: String(lead.id),
+          job_id: jobId,
         },
       };
     });
 
     const payload = {
-      name: `Lead generation enrichment ${userId}`,
+      name: `Lead generation enrichment ${userId} [job:${jobId}]`,
       webhook_url: webhookUrl,
       data,
     };
 
     const job = await FullenrichEnrichmentJob.create({
+      id: jobId,
       user_id: userId,
       organization_id: organizationId,
       lead_ids: batch.map((lead: any) => String(lead.id)),
@@ -180,14 +187,16 @@ const startBulkEnrichmentForLeads = async (
       const enrichmentId = response.data?.enrichment_id;
       if (!enrichmentId) throw new Error("Fullenrich did not return an enrichment_id");
 
-      await job.update({
-        enrichment_id: enrichmentId,
-        status: response.data?.status || "CREATED",
-        cost_credits:
+      await confirmFullenrichJobStart(
+        job.id,
+        enrichmentId,
+        response.data?.status || "CREATED",
+        (
           typeof response.data?.cost?.credits === "number"
             ? response.data.cost.credits
-            : null,
-      });
+            : null
+        )
+      );
 
       log.info(
         { provider: "fullenrich", enrichmentId, leadCount: batch.length },
@@ -207,10 +216,7 @@ const startBulkEnrichmentForLeads = async (
         },
         "Failed to start Fullenrich bulk enrichment"
       );
-      await job.update({
-        status: "FAILED",
-        error_message: errorMessage,
-      });
+      await failFullenrichJobStart(job.id, errorMessage);
     }
   }
 };

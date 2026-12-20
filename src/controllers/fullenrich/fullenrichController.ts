@@ -14,29 +14,18 @@ import { database } from "../../configs/database/database";
 import { LeadStatus, Leads } from "../../models/Leads";
 import { CANONICAL_INDUSTRIES } from "../../utils/fullenrichEnums";
 import { getRevealedLeadIdSet } from "../../utils/revealedLeadContacts";
-import { extractFullenrichContactValues } from "../../utils/fullenrichContactValues";
 import {
   completeFullenrichReleaseRequest,
+  failedJobStatuses,
   getLatestFullenrichJobsForLeads,
+  successfulJobStatuses,
 } from "../../utils/fullenrichRelease";
 import { isFullenrichPhoneEnrichmentDisabled } from "../../utils/fullenrichConfig";
-
-const successfulJobStatuses = new Set([
-  "FINISHED",
-  "COMPLETED",
-  "COMPLETE",
-  "DONE",
-  "SUCCEEDED",
-]);
-const failedJobStatuses = new Set([
-  "CANCELED",
-  "CANCELLED",
-  "CREDITS_INSUFFICIENT",
-  "RATE_LIMIT",
-  "FAILED",
-  "ERROR",
-  "UNKNOWN",
-]);
+import {
+  getFullenrichResultRecords,
+  ingestFullenrichResult,
+  refreshPendingFullenrichJob,
+} from "../../utils/fullenrichIngestion";
 
 type FullenrichContactField = "email" | "phone";
 type RequestedLeadFields = {
@@ -123,17 +112,6 @@ const getFieldState = (
   return "Searching";
 };
 
-const getFullenrichResultRecords = (payload: unknown): unknown[] => {
-  if (typeof payload !== "object" || payload === null || Array.isArray(payload)) {
-    return [];
-  }
-  const result = payload as Record<string, unknown>;
-  for (const key of ["data", "datas", "results"]) {
-    if (Array.isArray(result[key])) return result[key];
-  }
-  return [];
-};
-
 const redactFullenrichResultPayload = (
   payload: unknown,
   revealedLeadIds: Set<string>
@@ -142,7 +120,7 @@ const redactFullenrichResultPayload = (
     return null;
   }
   const result = payload as Record<string, unknown>;
-  const data = getFullenrichResultRecords(payload).filter((record) => {
+  const data = (getFullenrichResultRecords(payload) || []).filter((record) => {
     if (typeof record !== "object" || record === null || Array.isArray(record)) {
       return false;
     }
@@ -437,18 +415,7 @@ export const getFullenrichEnrichment = async (request: Request, response: Respon
     if (!job) return sendResponse(response, 404, "Fullenrich job not found");
 
     const result = await fullenrichService.getBulkEnrichment(job.enrichment_id);
-    await job.update({
-      status: result.data?.status || job.status,
-      cost_credits: typeof result.data?.cost?.credits === "number" ? result.data.cost.credits : job.cost_credits,
-      result_payload: result.data,
-    });
-    if (job.release_request_id) {
-      await completeFullenrichReleaseRequest(
-        job.release_request_id,
-        gate.userId,
-        gate.organization.organization_id
-      );
-    }
+    await ingestFullenrichResult(job.id, result.data);
 
     const revealedLeadIds = await getRevealedLeadIdSet(gate.userId, job.lead_ids);
     return sendResponse(
@@ -478,13 +445,13 @@ export const getFullenrichJob = async (request: Request, response: Response) => 
 
     if (!job) return sendResponse(response, 404, "Fullenrich job not found");
 
-    if (job.release_request_id) {
-      await completeFullenrichReleaseRequest(
-        job.release_request_id,
-        gate.userId,
-        gate.organization.organization_id
-      );
-    }
+    const releaseResult = job.release_request_id
+      ? await completeFullenrichReleaseRequest(
+          job.release_request_id,
+          gate.userId,
+          gate.organization.organization_id
+        )
+      : null;
 
     const jobLeadIds: string[] = Array.isArray(job.lead_ids)
       ? job.lead_ids.filter((leadId: unknown): leadId is string => typeof leadId === "string")
@@ -519,7 +486,7 @@ export const getFullenrichJob = async (request: Request, response: Response) => 
       })
     );
     const releaseCompleted =
-      Boolean(job.release_request_id) &&
+      Boolean(releaseResult?.complete) &&
       (job.release_lead_ids || []).length > 0 &&
       (job.release_lead_ids || []).every((leadId: string) =>
         revealedLeadIds.has(leadId)
@@ -568,12 +535,15 @@ export const getFullenrichJobsForLeads = async (request: Request, response: Resp
   }
 
   try {
-    const jobs = await FullenrichEnrichmentJob.findAll({
+    let jobs = await FullenrichEnrichmentJob.findAll({
       attributes: [
         "id",
+        "enrichment_id",
         "lead_ids",
         "status",
         "processed_lead_ids",
+        "results_ingested_at",
+        "last_result_poll_at",
         "request_payload",
         "createdAt",
         "release_requested_at",
@@ -587,6 +557,16 @@ export const getFullenrichJobsForLeads = async (request: Request, response: Resp
       },
       order: [["createdAt", "ASC"]],
     });
+    const pollErrors = new Set<string>();
+    jobs = await Promise.all(jobs.map(async (job) => {
+      try {
+        return await refreshPendingFullenrichJob(job) ? job.reload() : job;
+      } catch (error) {
+        pollErrors.add(job.id);
+        logger.error({ err: error, jobId: job.id }, "Fullenrich result recovery failed");
+        return job.reload();
+      }
+    }));
     const releaseRequestIds = [
       ...new Set(
         jobs
@@ -594,7 +574,7 @@ export const getFullenrichJobsForLeads = async (request: Request, response: Resp
           .filter((id): id is string => typeof id === "string")
       ),
     ];
-    await Promise.all(
+    const releases = await Promise.all(
       releaseRequestIds.map((id) =>
         completeFullenrichReleaseRequest(
           id,
@@ -602,6 +582,9 @@ export const getFullenrichJobsForLeads = async (request: Request, response: Resp
           gate.organization.organization_id
         )
       )
+    );
+    const completedReleaseIds = new Set(
+      releaseRequestIds.filter((_, index) => releases[index].complete)
     );
     const releaseLeadIds = [
       ...new Set([
@@ -645,7 +628,7 @@ export const getFullenrichJobsForLeads = async (request: Request, response: Resp
       );
 
       const releaseCompleted =
-        Boolean(job.release_request_id) &&
+        completedReleaseIds.has(job.release_request_id) &&
         (job.release_lead_ids || []).length > 0 &&
         (job.release_lead_ids || []).every((leadId: string) =>
           revealedLeadIds.has(leadId)
@@ -655,6 +638,7 @@ export const getFullenrichJobsForLeads = async (request: Request, response: Resp
         id: job.id,
         lead_ids: job.lead_ids,
         status: job.status,
+        result_poll_failed: pollErrors.has(job.id),
         requested_fields: requestedFields,
         createdAt: job.createdAt,
         release_requested_at: job.release_requested_at,
@@ -691,6 +675,34 @@ export const verifyFullenrichWebhookSignature = (rawBody: Buffer, signature: str
   return provided.length === calculated.length && crypto.timingSafeEqual(provided, calculated);
 };
 
+const getCorrelatedFullenrichJob = (
+  payload: unknown
+): { id: string; name?: string } | undefined => {
+  if (typeof payload !== "object" || payload === null || Array.isArray(payload)) return undefined;
+  const name = (payload as Record<string, unknown>).name;
+  if (typeof name === "string") {
+    const match = name.match(/\[job:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\]$/i);
+    if (match) return { id: match[1], name };
+  }
+
+  const records = getFullenrichResultRecords(payload);
+  if (!records?.length) return undefined;
+
+  const jobIds = records.map((record) => {
+    if (typeof record !== "object" || record === null || Array.isArray(record)) return undefined;
+    const custom = (record as Record<string, unknown>).custom;
+    if (typeof custom !== "object" || custom === null || Array.isArray(custom)) return undefined;
+    return (custom as Record<string, unknown>).job_id;
+  });
+  const jobId = jobIds[0];
+  if (
+    typeof jobId !== "string" ||
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(jobId) ||
+    jobIds.some((id) => id !== jobId)
+  ) return undefined;
+  return { id: jobId };
+};
+
 export const fullenrichWebhook = async (request: Request, response: Response) => {
   const rawBody = Buffer.isBuffer(request.body) ? request.body : Buffer.from(JSON.stringify(request.body || {}));
   const signature = request.header("X-Signature-SHA1");
@@ -719,81 +731,35 @@ export const fullenrichWebhook = async (request: Request, response: Response) =>
       return response.status(400).json({ status: "error", message: "Missing enrichment id" });
     }
 
-    const job = await FullenrichEnrichmentJob.findOne({ where: { enrichment_id: enrichmentId } });
+    let job = await FullenrichEnrichmentJob.findOne({ where: { enrichment_id: enrichmentId } });
+    // Only signed payload fields may bind an unknown provider ID to a starting job.
+    if (!job && verifyFullenrichWebhookSignature(rawBody, signature)) {
+      const correlation = getCorrelatedFullenrichJob(payload);
+      if (correlation) {
+        const candidate = await FullenrichEnrichmentJob.findByPk(correlation.id);
+        if (candidate && (!correlation.name || candidate.name === correlation.name)) {
+          job = candidate;
+        }
+      }
+    }
     if (!job) {
       traceFullenrichCall({
         direction: "inbound",
         operation: "fullenrichWebhook",
         method: "POST",
         endpoint: "/v1/fullenrich/webhook",
-        statusCode: 200,
+        statusCode: 503,
         success: false,
         requestPayload: payload,
-        responsePayload: { accepted: true, unknownJob: true },
+        responsePayload: { accepted: false, unknownJob: true },
         errorMessage: "Webhook received for unknown enrichment job",
       });
       logger.warn({ enrichmentId }, "Fullenrich webhook received for unknown enrichment job");
-      return response.sendStatus(200);
+      return response.sendStatus(503);
     }
 
-    const records = Array.isArray(payload?.data) ? payload.data : [];
     const payloadHash = crypto.createHash("sha256").update(rawBody).digest("hex");
-
-    await database.transaction(async (transaction) => {
-      const lockedJob = await FullenrichEnrichmentJob.findOne({
-        where: { enrichment_id: enrichmentId },
-        transaction,
-        lock: transaction.LOCK.UPDATE,
-      });
-      if (!lockedJob) throw new Error("Fullenrich enrichment job disappeared during webhook processing");
-
-      if (lockedJob.webhook_payload_hash === payloadHash) {
-        return;
-      }
-
-      const processed = new Set<string>(lockedJob.processed_lead_ids || []);
-
-      for (const record of records) {
-        const leadId = record?.custom?.lead_id;
-        if (typeof leadId !== "string" || !leadId) continue;
-
-        const lead = await Leads.findOne({
-          where: { id: leadId, owner_id: lockedJob.user_id },
-          transaction,
-          lock: transaction.LOCK.UPDATE,
-        });
-        if (!lead) continue;
-
-        const { email: workEmail, phone } = extractFullenrichContactValues(record);
-        const profile = record?.profile;
-
-        await lead.update({
-          ...(workEmail ? { email: workEmail } : {}),
-          ...(phone ? { phone } : {}),
-          ...(profile?.full_name ? { full_name: profile.full_name } : {}),
-          ...(profile?.headline ? { headline: profile.headline } : {}),
-          ...(profile?.employment?.current?.title ? { title: profile.employment.current.title } : {}),
-        }, { transaction });
-
-        processed.add(leadId);
-      }
-
-      await lockedJob.update({
-        status: payload?.status || lockedJob.status,
-        cost_credits: typeof payload?.cost?.credits === "number" ? payload.cost.credits : lockedJob.cost_credits,
-        result_payload: payload,
-        webhook_payload_hash: payloadHash,
-        processed_lead_ids: [...processed],
-      }, { transaction });
-      if (lockedJob.release_request_id) {
-        await completeFullenrichReleaseRequest(
-          lockedJob.release_request_id,
-          lockedJob.user_id,
-          lockedJob.organization_id,
-          transaction
-        );
-      }
-    });
+    await ingestFullenrichResult(job.id, payload, payloadHash, enrichmentId);
 
     traceFullenrichCall({
       direction: "inbound",

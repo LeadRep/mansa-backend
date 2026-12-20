@@ -15,6 +15,8 @@ export interface FullenrichEnrichmentJobAttributes {
   error_message: string | null;
   webhook_payload_hash: string | null;
   processed_lead_ids: string[];
+  results_ingested_at: Date | null;
+  last_result_poll_at: Date | null;
   release_requested_at: Date | null;
   release_request_id: string | null;
   release_lead_ids: string[];
@@ -29,6 +31,8 @@ export type FullenrichEnrichmentJobCreationAttributes = Optional<
   | "error_message"
   | "webhook_payload_hash"
   | "processed_lead_ids"
+  | "results_ingested_at"
+  | "last_result_poll_at"
   | "release_requested_at"
   | "release_request_id"
   | "release_lead_ids"
@@ -61,6 +65,8 @@ FullenrichEnrichmentJob.init(
     error_message: { type: DataTypes.TEXT, allowNull: true, defaultValue: null },
     webhook_payload_hash: { type: DataTypes.STRING, allowNull: true, defaultValue: null },
     processed_lead_ids: { type: DataTypes.ARRAY(DataTypes.STRING), allowNull: false, defaultValue: [] },
+    results_ingested_at: { type: DataTypes.DATE, allowNull: true, defaultValue: null },
+    last_result_poll_at: { type: DataTypes.DATE, allowNull: true, defaultValue: null },
     release_requested_at: { type: DataTypes.DATE, allowNull: true, defaultValue: null },
     release_request_id: { type: DataTypes.UUID, allowNull: true, defaultValue: null },
     release_lead_ids: { type: DataTypes.ARRAY(DataTypes.STRING), allowNull: false, defaultValue: [] },

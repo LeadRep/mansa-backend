@@ -5,10 +5,7 @@ import { Leads, LeadStatus } from "../../models/Leads";
 import { JwtPayload } from "jsonwebtoken";
 import logger from "../../logger";
 import {aiService} from "../../utils/http/services/aiService";
-import {
-  getRevealedLeadIdSet,
-  serializeLeadContactInfo,
-} from "../../utils/revealedLeadContacts";
+import { serializeLeadContactsForUser } from "../../utils/revealedLeadContacts";
 
 dotenv.config();
 
@@ -54,15 +51,12 @@ Return only a JSON array.`,
       where: { id: ids, owner_id: userId, status: LeadStatus.NEW },
     });
 
-    const revealedLeadIds = await getRevealedLeadIdSet(
-      userId,
-      leads.map((lead) => lead.id)
-    );
+    const leadsForResponse = await serializeLeadContactsForUser(userId, leads);
     sendResponse(
       response,
       200,
       "success",
-      leads.map((lead) => serializeLeadContactInfo(lead, revealedLeadIds))
+      leadsForResponse
     );
     return;
   } catch (error: any) {

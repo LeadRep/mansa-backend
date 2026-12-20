@@ -1,5 +1,7 @@
 import { Op } from "sequelize";
+import FullenrichEnrichmentJob from "../models/FullenrichEnrichmentJob";
 import UserLeadReveal from "../models/UserLeadReveal";
+import { isFullenrichEnabledForUser } from "./fullenrichModule";
 
 type LeadRecord = {
   toJSON: () => object;
@@ -39,4 +41,41 @@ export const serializeLeadContactInfo = (
     email: null,
     phone: null,
   };
+};
+
+export const serializeLeadContactsForUser = async (
+  userId: string,
+  leads: LeadRecord[]
+): Promise<Record<string, unknown>[]> => {
+  if (leads.length === 0) return [];
+
+  const serializedLeads = leads.map((lead) => ({
+    lead,
+    data: lead.toJSON() as Record<string, unknown>,
+  }));
+  const leadIds = serializedLeads
+    .map(({ data }) => data.id)
+    .filter((id): id is string => typeof id === "string");
+  const fullenrichEnabled = await isFullenrichEnabledForUser(userId);
+  const protectedLeadIds = fullenrichEnabled
+    ? new Set(leadIds)
+    : new Set(
+        (await FullenrichEnrichmentJob.findAll({
+          attributes: ["lead_ids"],
+          where: {
+            user_id: userId,
+            lead_ids: { [Op.overlap]: leadIds },
+          },
+        })).flatMap((job) => job.lead_ids || [])
+      );
+  const revealedLeadIds = await getRevealedLeadIdSet(
+    userId,
+    leadIds.filter((leadId) => protectedLeadIds.has(leadId))
+  );
+
+  return serializedLeads.map(({ lead, data }) =>
+    typeof data.id !== "string" || protectedLeadIds.has(data.id)
+      ? serializeLeadContactInfo(lead, revealedLeadIds)
+      : data
+  );
 };

@@ -2,12 +2,14 @@ import { Op, Transaction } from "sequelize";
 import FullenrichEnrichmentJob from "../models/FullenrichEnrichmentJob";
 import UserLeadReveal from "../models/UserLeadReveal";
 
-const terminalJobStatuses = new Set([
+export const successfulJobStatuses = new Set([
   "FINISHED",
   "COMPLETED",
   "COMPLETE",
   "DONE",
   "SUCCEEDED",
+]);
+export const failedJobStatuses = new Set([
   "CANCELED",
   "CANCELLED",
   "CREDITS_INSUFFICIENT",
@@ -24,7 +26,7 @@ export const completeFullenrichReleaseRequest = async (
   transaction?: Transaction
 ) => {
   const jobs = await FullenrichEnrichmentJob.findAll({
-    attributes: ["lead_ids", "release_lead_ids", "status"],
+    attributes: ["lead_ids", "release_lead_ids", "status", "results_ingested_at"],
     where: {
       release_request_id: releaseRequestId,
       user_id: userId,
@@ -42,9 +44,11 @@ export const completeFullenrichReleaseRequest = async (
   ];
   if (
     jobs.length === 0 ||
-    jobs.some(
-      (job) => !terminalJobStatuses.has(String(job.status || "").toUpperCase())
-    ) ||
+    jobs.some((job) => {
+      const status = String(job.status || "").toUpperCase();
+      return !failedJobStatuses.has(status) &&
+        (!successfulJobStatuses.has(status) || !job.results_ingested_at);
+    }) ||
     leadIds.length === 0
   ) {
     return { complete: false, leadIds: [] as string[] };
