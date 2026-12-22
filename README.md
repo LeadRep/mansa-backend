@@ -73,6 +73,18 @@ npm run apollo:refresh:enqueue -- --runId="$RUN_ID" --requestedBy="ops" --all=tr
 Leads without FullEnrich jobs retain their existing contacts and are excluded
 from **Enrich all**. Leads with FullEnrich jobs remain masked until revealed.
 
+## FullEnrich search filters
+
+FullEnrich-enabled users can optionally select company types in ICP and
+functions and subfunctions in Buyer Persona under Lead Settings. Existing
+profiles remain unrestricted until selections are made. Values within a filter
+are alternatives; different filters are combined. These affect people searches,
+not the fields requested during contact enrichment.
+
+The supported values are a snapshot of FullEnrich's
+[accepted filter values](https://docs.fullenrich.com/api/v2/general/enums).
+Update `src/utils/fullenrichFilterValues.ts` when the provider's list changes.
+
 ## Known gaps
 
 After enrichment saves contacts, a user can bypass contact masking by creating a
