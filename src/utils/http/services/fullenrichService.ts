@@ -108,10 +108,17 @@ export class FullenrichService {
     );
   }
 
-  async startBulkEnrichment<T = any>(payload: Record<string, any>): Promise<ApiResponse<T>> {
+  async searchCompanies<T = any>(payload: Record<string, any>): Promise<ApiResponse<T>> {
+    const endpoint = "/company/search";
+    return this.execute("searchCompanies", "POST", endpoint, payload, () =>
+      apiClient.post<T>(`${this.baseUrl}${endpoint}`, payload, { headers: this.headers() })
+    );
+  }
+
+  async startBulkEnrichment<T = any>(payload: Record<string, any>, retries?: number): Promise<ApiResponse<T>> {
     const endpoint = "/contact/enrich/bulk";
     return this.execute("startBulkEnrichment", "POST", endpoint, payload, () =>
-      apiClient.post<T>(`${this.baseUrl}${endpoint}`, payload, { headers: this.headers() })
+      apiClient.post<T>(`${this.baseUrl}${endpoint}`, payload, { headers: this.headers(), ...(retries === undefined ? {} : { retries }) })
     );
   }
 

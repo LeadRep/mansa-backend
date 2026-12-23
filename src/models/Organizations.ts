@@ -112,7 +112,7 @@ Organizations.init(
         fullenrichModule: {
           type: DataTypes.BOOLEAN,
           allowNull: false,
-          defaultValue: false,
+          defaultValue: true,
           field: "fullenrich_module", // Maps to snake_case in DB
         }
     },

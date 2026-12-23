@@ -11,6 +11,7 @@ const Job = require('../dist/models/FullenrichEnrichmentJob').default;
 const fullenrichModule = require('../dist/utils/fullenrichModule');
 const { fullenrichService } = require('../dist/utils/http/services/fullenrichService');
 const releaseUtils = require('../dist/utils/fullenrichRelease');
+const ingestion = require('../dist/utils/fullenrichIngestion');
 const { releaseFullenrichResults } = require('../dist/controllers/fullenrich/fullenrichController');
 
 const transaction = { LOCK: { UPDATE: 'UPDATE' } };
@@ -29,6 +30,7 @@ function setup(t, { jobs = [], status = 'completed', complete = false, foreignJo
     update: async (values, options) => {
       assert.equal(options.transaction, transaction);
       updates.push(values);
+      Object.assign(job, values);
     },
   };
   t.mock.method(fullenrichModule, 'isFullenrichEnabledForUser', async () => true);
@@ -48,7 +50,7 @@ function setup(t, { jobs = [], status = 'completed', complete = false, foreignJo
     return jobs.length ? [job] : [];
   });
   t.mock.method(database, 'transaction', async (callback) => callback(transaction));
-  t.mock.method(Job, 'create', async () => { throw new Error('release must not create jobs'); });
+  const create = t.mock.method(Job, 'create', async (values) => ({ ...values }));
   t.mock.method(fullenrichService, 'startBulkEnrichment', async () => {
     throw new Error('release must not start provider enrichment');
   });
@@ -64,8 +66,54 @@ function setup(t, { jobs = [], status = 'completed', complete = false, foreignJo
     complete,
     leadIds: complete ? ['managed'] : [],
   }));
-  return { updates };
+  return { updates, job, create };
 }
+
+test('confirmed release starts only previously unstarted contact jobs', async (t) => {
+  const { job, create } = setup(t, { jobs: ['managed'] });
+  job.status = 'NOT_STARTED';
+  job.request_payload = { data: [{
+    first_name: 'First', last_name: 'Last', domain: 'example.org',
+    custom: { lead_id: 'managed', job_id: job.id },
+    enrich_fields: ['contact.work_emails'],
+  }] };
+  const start = t.mock.method(ingestion, 'startPendingFullenrichJob', async () => true);
+  const res = response();
+  await releaseFullenrichResults(request(['managed', 'legacy']), res);
+  assert.equal(res.statusCode, 200);
+  assert.equal(job.status, 'SUPERSEDED');
+  assert.equal(create.mock.calls.length, 1);
+  assert.equal(start.mock.calls.length, 1);
+  const batch = start.mock.calls[0].arguments[0];
+  assert.equal(batch.status, 'PENDING_START');
+  assert.equal(batch.request_payload.data[0].custom.job_id, batch.id);
+  assert.deepEqual(batch.release_lead_ids, ['managed']);
+});
+
+test('confirmed release combines multiple prepared leads into one bulk request', async (t) => {
+  const { job, create } = setup(t, { jobs: ['managed'] });
+  const makeDraft = (id, leadId) => ({
+    id, lead_ids: [leadId], status: 'NOT_STARTED', release_request_id: null,
+    request_payload: { data: [{
+      first_name: 'First', last_name: 'Last', domain: 'example.org',
+      custom: { lead_id: leadId, job_id: id }, enrich_fields: ['contact.work_emails'],
+    }] },
+    async update(values) { Object.assign(this, values); },
+  });
+  Object.assign(job, makeDraft('job-1', 'managed'));
+  const second = makeDraft('job-2', 'managed-2');
+  Leads.findAll.mock.mockImplementation(async () => [{ id: 'managed' }, { id: 'managed-2' }]);
+  releaseUtils.getLatestFullenrichJobsForLeads.mock.mockImplementation(async () => [job, second]);
+  Job.findAll.mock.mockImplementation(async () => [job, second]);
+  const start = t.mock.method(ingestion, 'startPendingFullenrichJob', async () => true);
+  const res = response();
+  await releaseFullenrichResults(request(['managed', 'managed-2']), res);
+  assert.equal(res.statusCode, 200);
+  assert.equal(create.mock.calls.length, 1);
+  assert.equal(start.mock.calls.length, 1);
+  assert.deepEqual(start.mock.calls[0].arguments[0].lead_ids, ['managed', 'managed-2']);
+  assert.equal(start.mock.calls[0].arguments[0].request_payload.data.length, 2);
+});
 
 test('jobless current leads do not require a release or create enrichment jobs', async (t) => {
   const { updates } = setup(t);

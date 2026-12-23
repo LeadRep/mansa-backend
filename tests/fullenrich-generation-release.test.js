@@ -15,7 +15,7 @@ const leadGenLogger = require('../dist/utils/leadGenLogger');
 const socket = require('../dist/utils/socket');
 const { fullenrichLeadGen } = require('../dist/controllers/fullenrich/fullenrichLeadGen');
 
-test('generation remains ongoing until new enrichment jobs have started', async (t) => {
+test('generation prepares contact jobs without starting paid enrichment', async (t) => {
   const previousWebhook = process.env.FULLENRICH_WEBHOOK_URL;
   process.env.FULLENRICH_WEBHOOK_URL = 'https://example.org/webhook';
   t.after(() => {
@@ -29,10 +29,10 @@ test('generation remains ongoing until new enrichment jobs have started', async 
     BP: {},
     async save() {},
   };
-  let started;
-  const startedPromise = new Promise((resolve) => { started = resolve; });
+  let prepared;
+  const preparedPromise = new Promise((resolve) => { prepared = resolve; });
   let finish;
-  const providerResponse = new Promise((resolve) => { finish = resolve; });
+  const saveDraft = new Promise((resolve) => { finish = resolve; });
   let job;
 
   t.mock.method(fullenrichModule, 'isFullenrichEnabledForUser', async () => true);
@@ -53,21 +53,25 @@ test('generation remains ongoing until new enrichment jobs have started', async 
       ...values,
       async update(changes) { Object.assign(this, changes); },
     };
+    prepared();
+    await saveDraft;
     return job;
   });
   t.mock.method(Job, 'findByPk', async () => job);
   t.mock.method(database, 'transaction', async (callback) => callback({ LOCK: { UPDATE: 'UPDATE' } }));
-  t.mock.method(fullenrichService, 'startBulkEnrichment', async () => {
-    started();
-    return providerResponse;
+  const start = t.mock.method(fullenrichService, 'startBulkEnrichment', async () => {
+    throw new Error('Generation must not start paid enrichment');
   });
 
   const run = fullenrichLeadGen('user-1', 1, false, true);
-  await startedPromise;
+  await preparedPromise;
   assert.equal(pref.leadsGenerationStatus, 'ongoing');
-  assert.equal(job.status, 'STARTING');
-  finish({ data: { enrichment_id: 'provider-1' } });
+  assert.equal(job.status, 'NOT_STARTED');
+  assert.deepEqual(job.request_payload.data[0].enrich_fields, ['contact.work_emails']);
+  assert.equal(start.mock.calls.length, 0);
+  finish();
   await run;
   assert.equal(pref.leadsGenerationStatus, 'completed');
-  assert.equal(job.enrichment_id, 'provider-1');
+  assert.match(job.enrichment_id, /^starting-/);
+  assert.equal(start.mock.calls.length, 0);
 });

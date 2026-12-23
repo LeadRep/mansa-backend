@@ -1,9 +1,10 @@
-import { Model, DataTypes } from "sequelize";
+import { Model, DataTypes, Optional } from "sequelize";
 import { database } from "../configs/database/database";
 
 export interface CompaniesAttributes {
     id: string;
     external_id:string | null;
+    fullenrich_id?: string | null;
     name: string;
     website_url: string | null;
     blog_url: string | null;
@@ -55,7 +56,7 @@ export interface CompaniesAttributes {
     departmental_head_count: JSON | null;
 }
 
-export class Companies extends Model<CompaniesAttributes> {
+export class Companies extends Model<CompaniesAttributes, Optional<CompaniesAttributes, "id">> {
     [x: string]: any;
 }
 
@@ -71,6 +72,12 @@ Companies.init(
             type:DataTypes.STRING,
             allowNull:true,
             defaultValue:null
+        },
+        fullenrich_id: {
+            type: DataTypes.STRING,
+            allowNull: true,
+            unique: true,
+            defaultValue: null,
         },
         name: {
             type: DataTypes.STRING(255),

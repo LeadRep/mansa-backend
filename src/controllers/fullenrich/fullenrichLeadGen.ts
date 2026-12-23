@@ -1,4 +1,6 @@
 import crypto from "crypto";
+import { Transaction } from "sequelize";
+import { database } from "../../configs/database/database";
 import { CustomerPref, LeadsGenerationStatus } from "../../models/CustomerPref";
 import { Leads, LeadStatus } from "../../models/Leads";
 import Users from "../../models/Users";
@@ -14,13 +16,8 @@ import {
   normalizeFullenrichCompanySize,
   resolveFullenrichIndustries,
 } from "../../utils/fullenrichEnums";
-import { isFullenrichPhoneEnrichmentDisabled } from "../../utils/fullenrichConfig";
 import { getFullenrichSearchFilters } from "../../utils/fullenrichSearchFilters";
 import { FULLENRICH_FUNCTIONS } from "../../utils/fullenrichFilterValues";
-import {
-  confirmFullenrichJobStart,
-  failFullenrichJobStart,
-} from "../../utils/fullenrichIngestion";
 
 const toFilterValues = (values: string[], exactMatch = false) =>
   values.map((value) => ({ value, exact_match: exactMatch, exclude: false }));
@@ -99,7 +96,7 @@ export const buildFullenrichSearchPayload = (customerPref: CustomerPref) => {
   return payload;
 };
 
-const normalizeFullenrichPerson = (person: any) => {
+export const normalizeFullenrichPerson = (person: any) => {
   const currentEmployment = person?.employment?.current;
   const currentCompany = currentEmployment?.company || {};
   const companyLocation = currentCompany?.locations?.headquarters || {};
@@ -132,107 +129,45 @@ const normalizeFullenrichPerson = (person: any) => {
   };
 };
 
-export const startBulkEnrichmentForLeads = async (
+export const prepareEnrichmentForLeads = async (
   userId: string,
   organizationId: string,
   leads: any[],
-  log: ReturnType<typeof getLeadGenLogger>
+  transaction: Transaction
 ) => {
-  const webhookUrl = process.env.FULLENRICH_WEBHOOK_URL;
-  if (!webhookUrl) {
-    log.warn({ provider: "fullenrich", userId }, "Fullenrich webhook URL is not configured; skipping bulk enrichment");
-    await FullenrichEnrichmentJob.create({
-      user_id: userId,
-      organization_id: organizationId,
-      lead_ids: leads.map((lead: any) => String(lead.id)),
-      enrichment_id: `failed-${crypto.randomUUID()}`,
-      name: `Lead generation enrichment ${userId}`,
-      status: "FAILED",
-      error_message: "Fullenrich webhook URL is not configured",
-    });
-    return;
-  }
-
-  for (let offset = 0; offset < leads.length; offset += 100) {
-    const batch = leads.slice(offset, offset + 100);
+  for (const lead of leads) {
     const jobId = crypto.randomUUID();
-    const data = batch.map((lead: any) => {
-      const organization = lead.organization && typeof lead.organization === "object"
-        ? lead.organization
-        : {};
-
-      return {
+    const organization = lead.organization && typeof lead.organization === "object"
+      ? lead.organization
+      : {};
+    const payload = {
+      name: `Lead generation enrichment ${userId} [job:${jobId}]`,
+      data: [{
         ...(lead.first_name ? { first_name: lead.first_name } : {}),
         ...(lead.last_name ? { last_name: lead.last_name } : {}),
         ...(organization.domain ? { domain: organization.domain } : {}),
         ...(organization.name ? { company_name: organization.name } : {}),
         ...(lead.linkedin_url ? { linkedin_url: lead.linkedin_url } : {}),
-        enrich_fields: [
-          "contact.work_emails",
-          ...(!isFullenrichPhoneEnrichmentDisabled() ? ["contact.phones"] : []),
-        ],
+        enrich_fields: ["contact.work_emails"],
         custom: {
           user_id: String(userId),
           organization_id: String(organizationId),
           lead_id: String(lead.id),
           job_id: jobId,
         },
-      };
-    });
-
-    const payload = {
-      name: `Lead generation enrichment ${userId} [job:${jobId}]`,
-      webhook_url: webhookUrl,
-      data,
+      }],
     };
 
-    const job = await FullenrichEnrichmentJob.create({
+    await FullenrichEnrichmentJob.create({
       id: jobId,
       user_id: userId,
       organization_id: organizationId,
-      lead_ids: batch.map((lead: any) => String(lead.id)),
+      lead_ids: [String(lead.id)],
       enrichment_id: `starting-${crypto.randomUUID()}`,
       name: payload.name,
-      status: "STARTING",
+      status: "NOT_STARTED",
       request_payload: payload,
-    });
-
-    try {
-      const response = await fullenrichService.startBulkEnrichment(payload);
-      const enrichmentId = response.data?.enrichment_id;
-      if (!enrichmentId) throw new Error("Fullenrich did not return an enrichment_id");
-
-      await confirmFullenrichJobStart(
-        job.id,
-        enrichmentId,
-        response.data?.status || "CREATED",
-        (
-          typeof response.data?.cost?.credits === "number"
-            ? response.data.cost.credits
-            : null
-        )
-      );
-
-      log.info(
-        { provider: "fullenrich", enrichmentId, leadCount: batch.length },
-        "Fullenrich bulk enrichment started for created leads"
-      );
-    } catch (error: any) {
-      const errorMessage =
-        typeof error?.message === "string"
-          ? error.message
-          : "Fullenrich bulk enrichment failed";
-      log.error(
-        {
-          provider: "fullenrich",
-          status: error?.status ?? null,
-          message: errorMessage,
-          leadCount: batch.length,
-        },
-        "Failed to start Fullenrich bulk enrichment"
-      );
-      await failFullenrichJobStart(job.id, errorMessage);
-    }
+    }, { transaction });
   }
 };
 
@@ -262,6 +197,8 @@ export const fullenrichLeadGen = async (
     const user = await Users.findByPk(userId, {
       attributes: ["firstName", "lastName", "companyName", "subscriptionName", "organization_id"],
     });
+    const organizationId = user?.organization_id;
+    if (!organizationId) throw new Error("Organization not found");
 
     const existing = await Leads.findAll({
       where: { owner_id: userId },
@@ -344,18 +281,11 @@ export const fullenrichLeadGen = async (
     const remainingSlots = Math.max(0, maxAllowedLeads - currentNewLeadsCount);
     const leadsToCreate = remainingSlots > 0 ? scoredLeads.slice(0, remainingSlots) : [];
 
-    const createdLeads = await Leads.bulkCreate(leadsToCreate, { returning: true });
-
-    if (createdLeads.length) {
-      if (user?.organization_id) {
-        await startBulkEnrichmentForLeads(
-          userId,
-          user.organization_id,
-          createdLeads,
-          log
-        );
-      }
-    }
+    const createdLeads = await database.transaction(async (transaction) => {
+      const created = await Leads.bulkCreate(leadsToCreate, { returning: true, transaction });
+      await prepareEnrichmentForLeads(userId, organizationId, created, transaction);
+      return created;
+    });
 
     customerPref.leadsGenerationStatus = LeadsGenerationStatus.COMPLETED;
     await customerPref.save();

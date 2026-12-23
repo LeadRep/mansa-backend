@@ -25,6 +25,14 @@ const asRecord = (value: unknown): Record<string, unknown> | undefined =>
     ? value as Record<string, unknown>
     : undefined;
 
+export const isValidFullenrichContact = (value: unknown): value is Record<string, unknown> => {
+  const contact = asRecord(value);
+  const text = (input: unknown) => typeof input === "string" && input.trim().length > 0;
+  return Boolean(contact && (text(contact.linkedin_url) ||
+    (text(contact.first_name) && text(contact.last_name) &&
+      (text(contact.domain) || text(contact.company_name)))));
+};
+
 export const getFullenrichResultRecords = (payload: unknown): unknown[] | undefined => {
   const result = asRecord(payload);
   if (!result) return undefined;
@@ -90,7 +98,23 @@ export const ingestFullenrichResult = async (
         continue;
       }
 
-      const { email, phone } = extractFullenrichContactValues(record);
+      const requestData = Array.isArray(job.request_payload?.data) ? job.request_payload.data : [];
+      const requestedContact = requestData.map(asRecord).find(
+        (input: Record<string, unknown> | undefined) => asRecord(input?.custom)?.lead_id === leadId
+      );
+      const requestedFields = Array.isArray(requestedContact?.enrich_fields)
+        ? requestedContact.enrich_fields : null;
+      const contactInfo = asRecord(recordData?.contact_info);
+      const values = extractFullenrichContactValues(record);
+      const email = requestedFields
+        ? requestedFields.includes("contact.work_emails") && extractFullenrichContactValues({
+            contact_info: {
+              most_probable_work_email: contactInfo?.most_probable_work_email,
+              work_emails: contactInfo?.work_emails,
+            },
+          }).email
+        : values.email;
+      const phone = !requestedFields || requestedFields.includes("contact.phones") ? values.phone : undefined;
       const profile = asRecord(recordData?.profile);
       const employment = asRecord(profile?.employment);
       const current = asRecord(employment?.current);
@@ -155,7 +179,11 @@ export const confirmFullenrichJobStart = async (
   });
 };
 
-export const failFullenrichJobStart = async (jobId: string, errorMessage: string) => {
+export const failFullenrichJobStart = async (
+  jobId: string,
+  errorMessage: string,
+  status: "FAILED" | "UNKNOWN" = "FAILED"
+) => {
   await database.transaction(async (transaction) => {
     const job = await FullenrichEnrichmentJob.findByPk(jobId, {
       transaction,
@@ -163,15 +191,64 @@ export const failFullenrichJobStart = async (jobId: string, errorMessage: string
     });
     if (!job) throw new Error("Fullenrich enrichment job not found during startup");
     if (job.status === "STARTING" && job.enrichment_id.startsWith("starting-")) {
-      await job.update({ status: "FAILED", error_message: errorMessage }, { transaction });
+      await job.update({ status, error_message: errorMessage }, { transaction });
     }
   });
+};
+
+export const startPendingFullenrichJob = async (job: FullenrichEnrichmentJob) => {
+  const [claimed] = await FullenrichEnrichmentJob.update(
+    { status: "STARTING" },
+    { where: { id: job.id, status: "PENDING_START", release_request_id: { [Op.ne]: null } } }
+  );
+  if (!claimed) return false;
+
+  const webhookUrl = process.env.FULLENRICH_WEBHOOK_URL;
+  const payload = asRecord(job.request_payload);
+  const contacts = Array.isArray(payload?.data) ? payload.data : [];
+  if (!webhookUrl || !payload || !contacts.length || contacts.length > 100 ||
+      contacts.some((contact) => !isValidFullenrichContact(contact))) {
+    await failFullenrichJobStart(job.id, !webhookUrl
+      ? "FullEnrich webhook URL is not configured."
+      : "This lead does not have enough information for enrichment.");
+    return true;
+  }
+
+  try {
+    const response = await fullenrichService.startBulkEnrichment({ ...payload, webhook_url: webhookUrl }, 0);
+    const enrichmentId = response.data?.enrichment_id;
+    if (typeof enrichmentId !== "string" || !enrichmentId) {
+      throw new Error("FullEnrich did not return an enrichment ID.");
+    }
+    await confirmFullenrichJobStart(job.id, enrichmentId, "CREATED", null);
+  } catch (error: unknown) {
+    const providerError = asRecord(error);
+    const code = providerError?.status;
+    const rejected = typeof code === "number" && code >= 400 && code < 500;
+    const message = rejected
+      ? "FullEnrich rejected this enrichment request."
+      : `FullEnrich may have accepted this request. Check the dashboard for job ${job.id} before retrying.`;
+    logger.error({ err: error, jobId: job.id }, "FullEnrich enrichment start failed");
+    await failFullenrichJobStart(job.id, message, rejected ? "FAILED" : "UNKNOWN");
+  }
+  return true;
 };
 
 const pollIntervalMs = 5 * 60 * 1000;
 
 export const refreshPendingFullenrichJob = async (job: FullenrichEnrichmentJob) => {
   const status = String(job.status || "").toUpperCase();
+  if (status === "PENDING_START" && job.release_request_id) {
+    return startPendingFullenrichJob(job);
+  }
+  if (status === "STARTING" && job.release_request_id && job.updatedAt &&
+      new Date(job.updatedAt).getTime() < Date.now() - 2 * 60 * 1000) {
+    const [changed] = await FullenrichEnrichmentJob.update({
+      status: "UNKNOWN",
+      error_message: `FullEnrich may have accepted this request. Check the dashboard for job ${job.id} before retrying.`,
+    }, { where: { id: job.id, status: "STARTING", updatedAt: { [Op.lte]: new Date(Date.now() - 2 * 60 * 1000) } } });
+    return Boolean(changed);
+  }
   if (
     !job.release_request_id ||
     job.results_ingested_at ||

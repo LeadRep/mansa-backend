@@ -1,179 +1,88 @@
 import { Request, Response } from "express";
-import { apolloPeopleSearch } from "../../controllers/leadsController/apolloPeopleSearch";
-import { apolloEnrichedPeople } from "../../controllers/leadsController/apolloEnrichedPeople";
-import { persistApolloResults } from "../../controllers/leadGenV2/persistApolloResults";
 import sendResponse from "../../utils/http/sendResponse";
 import logger from "../../logger";
+import { fullenrichService } from "../../utils/http/services/fullenrichService";
+import { fullenrichSeniority, isFullenrichSeniority } from "../../utils/fullenrichSeniority";
+import { normalizeFullenrichPerson } from "../fullenrich/fullenrichLeadGen";
 
-const parseInputArray = (value: any): string[] => {
-  if (Array.isArray(value)) {
-    return value.map((item) => `${item}`.trim()).filter(Boolean);
-  }
-
-  if (typeof value === "string") {
-    return value
-      .split(/[\n,]+/)
-      .map((item) => item.trim())
-      .filter(Boolean);
-  }
-
+const parseInputArray = (value: unknown): string[] => {
+  if (Array.isArray(value)) return value.filter((item): item is string => typeof item === "string").map((item) => item.trim()).filter(Boolean);
+  if (typeof value === "string") return value.split(/[\n,]+/).map((item) => item.trim()).filter(Boolean);
   return [];
 };
 
-const parseBoolean = (value: any, defaultValue = false): boolean => {
-  if (typeof value === "boolean") return value;
-  if (typeof value === "string") {
-    const lowered = value.toLowerCase();
-    if (lowered === "true") return true;
-    if (lowered === "false") return false;
-  }
-  return defaultValue;
-};
-
-const parseNumber = (value: any, fallback = 10): number => {
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? parsed : fallback;
-};
-
-export const generateLeadsAdmin = async (req: Request, res: Response) => {
+export const generateLeadsAdmin = async (request: Request, response: Response) => {
   try {
-    const payload: any = req.body;
-    const titles = parseInputArray(payload?.titles);
-    const locations = parseInputArray(payload?.locations);
-    const personSeniorities = parseInputArray(
-      payload?.person_seniorities ?? payload?.personSeniorities,
-    );
-    const includeSimilarTitles = parseBoolean(
-      payload?.include_similar_titles ?? payload?.includeSimilarTitles,
-      true,
-    );
-    const numberOfLeads = Math.max(
-      1,
-      parseNumber(payload?.numberOfLeads ?? payload?.numberOfLeads, 10),
-    );
-
-    if (!titles.length || !locations.length) {
-      return sendResponse(
-        res,
-        400,
-        "Please provide at least one title and one location.",
-        null,
-        "titles and locations are required",
-      );
+    const titles = parseInputArray(request.body?.titles);
+    const locations = parseInputArray(request.body?.locations);
+    const seniorities = parseInputArray(request.body?.person_seniorities ?? request.body?.personSeniorities);
+    const count = Number(request.body?.numberOfLeads ?? 10);
+    const similar = request.body?.include_similar_titles ?? request.body?.includeSimilarTitles ?? true;
+    if (!titles.length || !locations.length || !Number.isSafeInteger(count) || count < 1 || typeof similar !== "boolean") {
+      return sendResponse(response, 400, "Provide titles, locations, and a positive number of leads.");
+    }
+    if (seniorities.some((value) => !isFullenrichSeniority(value))) {
+      return sendResponse(response, 400, "One or more seniority levels are not supported by FullEnrich.");
     }
 
-    const searchParams: Record<string, any> = {
-      person_titles: titles,
-      organization_locations: locations,
-      include_similar_titles: includeSimilarTitles,
-      contact_email_status: ["verified", "likely to engage"],
-      per_page: 100,
-      page: 1,
-    };
-
-    if (personSeniorities.length) {
-      searchParams.person_seniorities = personSeniorities;
-    }
-
-    const apolloPageSize = 100;
-    let page = 1;
-    let totalPages = 0;
-    const triedIds = new Set<string>();
-    const enrichedLeads: any[] = [];
-
-    while (enrichedLeads.length < numberOfLeads) {
-      searchParams.page = page;
-      searchParams.per_page = apolloPageSize;
-      const searchResult = await apolloPeopleSearch(searchParams, page);
-      const people = Array.isArray(searchResult?.people)
-        ? searchResult.people
-        : [];
-      const totalEntries = Number(searchResult?.total_entries) || 0;
-      if (totalEntries > 0) {
-        totalPages = Math.ceil(totalEntries / apolloPageSize);
-      }
-
-      if (!people.length) {
-        break;
-      }
-
-      const pageIds: string[] = people
-        .map((person: any) => person?.id ?? person?.person_id)
-        .filter(
-          (id: any) =>
-            typeof id === "string" && id.length > 0 && !triedIds.has(id),
-        ) as string[];
-
-      pageIds.forEach((id: string) => triedIds.add(id));
-
-      if (pageIds.length) {
-        const batchLeads = await apolloEnrichedPeople(pageIds);
-        if (Array.isArray(batchLeads) && batchLeads.length) {
-          enrichedLeads.push(...batchLeads);
-        }
-      }
-
-      if (totalPages > 0 && page >= totalPages) {
-        break;
-      }
-
-      page += 1;
-    }
-
-    const resultLeads = enrichedLeads.slice(0, numberOfLeads);
-    await persistApolloResults(resultLeads);
-
-    const records = enrichedLeads
-      .slice(0, numberOfLeads)
-      .map((lead: any, index: number) => {
-        const idBase =
-          lead?.id ||
-          lead?.external_id ||
-          lead?.email ||
-          lead?.linkedin_url ||
-          lead?.person_id ||
-          `lead-${index}`;
-
-        const org = lead?.organization ?? {};
-        const locationParts = [
-          lead?.city ?? org?.city,
-          lead?.state ?? org?.state,
-          lead?.country ?? org?.country,
-        ]
-          .filter((part) => typeof part === "string" && part.trim().length)
-          .join(", ");
-
-        return {
-          id: `${idBase}-${index}`,
-          Name: lead?.name ?? lead?.full_name ?? "",
-          Title: lead?.title ?? "",
-          "Company Name": org?.name ?? org?.organization_name ?? "",
-          Website:
-            org?.website_url ??
-            (typeof org?.website === "string" ? org.website : ""),
-          "E-mail": lead?.email ?? "",
-          "Phone number":
-            lead?.phone ??
-            (Array.isArray(lead?.phone_numbers) && lead.phone_numbers[0]?.number
-              ? lead.phone_numbers[0].number
-              : ""),
-          Location: locationParts,
-          Industry:
-            org?.industry ??
-            (Array.isArray(org?.industries) ? org.industries.join(", ") : ""),
-          "Linkedin profile": lead?.linkedin_url ?? "",
-        };
+    const filter = (value: string, exact_match = false) => ({ value, exact_match, exclude: false });
+    const records: Array<Record<string, unknown>> = [];
+    const seenIds = new Set<string>();
+    const cursors = new Set<string>();
+    let searchAfter: string | undefined;
+    let offset = 0;
+    while (records.length < count) {
+      const result = await fullenrichService.searchPeople<{
+        people?: unknown[];
+        metadata?: { total?: number; search_after?: string };
+      }>({
+        limit: Math.min(100, count - records.length),
+        ...(searchAfter ? { search_after: searchAfter } : { offset }),
+        current_position_titles: titles.map((value) => filter(value, !similar)),
+        current_company_headquarters: locations.map((value) => filter(value)),
+        ...(seniorities.length
+          ? { current_position_seniority_level: seniorities.map((value) => filter(fullenrichSeniority(value))) }
+          : {}),
       });
-
-    return sendResponse(res, 200, "Leads generated successfully", records);
-  } catch (error: any) {
-    logger.error(error, "Error in generateLeadsAdmin:");
-    sendResponse(
-      res,
-      500,
-      "Internal Server Error",
-      null,
-      error.message ?? "Unknown error",
-    );
+      if (!Array.isArray(result.data?.people)) throw new Error("FullEnrich returned an invalid people search response.");
+      const people = result.data.people;
+      for (const raw of people) {
+        const person = normalizeFullenrichPerson(raw);
+        if (typeof person.id !== "string" || !person.id) throw new Error("FullEnrich returned a person without an ID.");
+        if (seenIds.has(person.id)) continue;
+        seenIds.add(person.id);
+        const company = person.organization;
+        records.push({
+          id: person.id,
+          Name: person.full_name || "",
+          Title: person.title || "",
+          "Company Name": company.name || "",
+          Website: company.website || "",
+          "E-mail": "",
+          "Phone number": "",
+          Location: [person.city, person.state, person.country].filter(Boolean).join(", "),
+          Industry: company.industry || "",
+          "Linkedin profile": person.linkedin_url || "",
+          first_name: person.first_name,
+          last_name: person.last_name,
+          domain: company.domain,
+        });
+      }
+      if (!people.length || records.length >= count) break;
+      offset += people.length;
+      const next = result.data.metadata?.search_after;
+      if (typeof next === "string" && next && !cursors.has(next)) {
+        cursors.add(next);
+        searchAfter = next;
+      } else {
+        searchAfter = undefined;
+        const total = result.data.metadata?.total;
+        if (offset > 10000 || typeof total !== "number" || offset >= total || next) break;
+      }
+    }
+    return sendResponse(response, 200, "Lead profiles found", records.slice(0, count));
+  } catch (error: unknown) {
+    logger.error(error, "Error searching admin leads");
+    return sendResponse(response, 500, "Could not search leads");
   }
 };

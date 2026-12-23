@@ -20,6 +20,8 @@ export interface FullenrichEnrichmentJobAttributes {
   release_requested_at: Date | null;
   release_request_id: string | null;
   release_lead_ids: string[];
+  createdAt?: Date;
+  updatedAt?: Date;
 }
 
 export type FullenrichEnrichmentJobCreationAttributes = Optional<
