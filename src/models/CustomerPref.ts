@@ -43,6 +43,14 @@ export enum LeadsGenerationStatus {
   FAILED = "failed",
 }
 
+export interface FullenrichSearchState {
+  icp: JSON;
+  bp: JSON;
+  cursor: string | null;
+  exhausted: boolean;
+  cycleId: string | null;
+}
+
 export interface CustomerPrefAttributes {
   id: string;
   userId: string;
@@ -56,6 +64,7 @@ export interface CustomerPrefAttributes {
   aiQueryParams?: JSON | null;
   totalPages?: number;
   currentPage?: number;
+  fullenrichSearchState?: FullenrichSearchState | null;
   demoMode?: boolean;
   appSettings?: JSON | null;
   lemlistApiKeyEncrypted?: string | null;
@@ -125,6 +134,12 @@ CustomerPref.init(
       type: DataTypes.INTEGER,
       allowNull: true,
       defaultValue: 0,
+    },
+    fullenrichSearchState: {
+      type: DataTypes.JSONB,
+      allowNull: true,
+      defaultValue: null,
+      field: "fullenrich_search_state",
     },
     demoMode: {
       type: DataTypes.BOOLEAN,

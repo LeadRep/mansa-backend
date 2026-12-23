@@ -1,7 +1,8 @@
 import crypto from "crypto";
-import { Transaction } from "sequelize";
+import { isDeepStrictEqual } from "util";
+import { Op, Transaction } from "sequelize";
 import { database } from "../../configs/database/database";
-import { CustomerPref, LeadsGenerationStatus } from "../../models/CustomerPref";
+import { CustomerPref, FullenrichSearchState, LeadsGenerationStatus } from "../../models/CustomerPref";
 import { Leads, LeadStatus } from "../../models/Leads";
 import Users from "../../models/Users";
 import logger from "../../logger";
@@ -18,6 +19,7 @@ import {
 } from "../../utils/fullenrichEnums";
 import { getFullenrichSearchFilters } from "../../utils/fullenrichSearchFilters";
 import { FULLENRICH_FUNCTIONS } from "../../utils/fullenrichFilterValues";
+import { newFullenrichSearchState } from "../../utils/fullenrichSearchState";
 
 const toFilterValues = (values: string[], exactMatch = false) =>
   values.map((value) => ({ value, exact_match: exactMatch, exclude: false }));
@@ -179,6 +181,7 @@ export const fullenrichLeadGen = async (
 ) => {
   const log = getLeadGenLogger();
   const startedAt = Date.now();
+  let generationSnapshot: { icp: unknown; bp: unknown; previousState: unknown } | null = null;
 
   try {
     if (!(await isFullenrichEnabledForUser(userId))) {
@@ -200,11 +203,6 @@ export const fullenrichLeadGen = async (
     const organizationId = user?.organization_id;
     if (!organizationId) throw new Error("Organization not found");
 
-    const existing = await Leads.findAll({
-      where: { owner_id: userId },
-      attributes: ["external_id"],
-    });
-
     customerPref.leadsGenerationStatus = LeadsGenerationStatus.ONGOING;
     await customerPref.save();
 
@@ -215,63 +213,32 @@ export const fullenrichLeadGen = async (
       );
     }
 
-    const existingIds = new Set(
-      existing.map((lead) => lead.external_id).filter((id): id is string => Boolean(id))
-    );
-    const collectedIds = new Set<string>();
-    const people: any[] = [];
+    const icp: JSON = structuredClone(customerPref.ICP);
+    const bp: JSON = structuredClone(customerPref.BP);
+    const previousState: FullenrichSearchState | null = customerPref.fullenrichSearchState
+      ? structuredClone(customerPref.fullenrichSearchState)
+      : null;
+    generationSnapshot = { icp, bp, previousState };
+    const sameProfile = previousState &&
+      isDeepStrictEqual(previousState.icp, icp) &&
+      isDeepStrictEqual(previousState.bp, bp);
+    const searchState = sameProfile
+      ? { ...previousState }
+      : newFullenrichSearchState(icp, bp, previousState ? crypto.randomUUID() : null);
+    const searchPayload = buildFullenrichSearchPayload(customerPref);
 
-    let searchAfter: string | undefined;
-    const seenCursors = new Set<string>();
-    const maxSearchPages = 20;
-
-    for (let page = 0; people.length < totalLeads && page < maxSearchPages; page++) {
-      const payload = buildFullenrichSearchPayload(customerPref);
-      if (searchAfter) payload.search_after = searchAfter;
-      payload.limit = Math.min(100, Math.max(totalLeads - people.length, 10));
-
-      const response = await fullenrichService.searchPeople(payload);
-      const rawPeople = Array.isArray(response.data?.people) ? response.data.people : [];
-
-      if (!rawPeople.length) break;
-
-      for (const rawPerson of rawPeople) {
-        if (people.length >= totalLeads) break;
-        const normalized = normalizeFullenrichPerson(rawPerson);
-        if (!normalized.id || existingIds.has(normalized.id) || collectedIds.has(normalized.id)) continue;
-
-        collectedIds.add(normalized.id);
-        people.push(normalized);
-      }
-
-      const nextCursor = response.data?.metadata?.search_after;
-      if (typeof nextCursor !== "string" || !nextCursor || nextCursor === searchAfter) break;
-      if (seenCursors.has(nextCursor)) break;
-      seenCursors.add(nextCursor);
-      searchAfter = nextCursor;
-    }
-
-    log.info({ provider: "fullenrich", found: people.length, requested: totalLeads }, "Fullenrich lead search completed");
-
-    if (!people.length) {
-      customerPref.leadsGenerationStatus = LeadsGenerationStatus.COMPLETED;
-      await customerPref.save();
-      const message = "No lead found, please update buyer persona";
-      emitLeadGenerationStatus(userId, { status: "completed", message, foundCount: 0 });
-      if (!expand) {
-        emitLeadExpansionPrompt(userId, { missingCount: totalLeads, foundCount: 0, totalLeads });
-      }
-      return { leads: [], message, needsExpansion: !expand, missingCount: totalLeads };
-    }
-
-    const senderProfile = {
-      firstName: user?.firstName || null,
-      lastName: user?.lastName || null,
-      companyName: user?.companyName || null,
-    };
-
-    const evaluationResults = await evaluateLeads(customerPref, people, senderProfile);
-    const scoredLeads = buildUserLeads(userId, people, evaluationResults, customerPref, senderProfile);
+    const existing = await Leads.findAll({
+      where: {
+        owner_id: userId,
+        ...(searchState.cycleId ? {
+          [Op.or]: [
+            { status: LeadStatus.NEW },
+            { fullenrichSearchCycleId: searchState.cycleId },
+          ],
+        } : {}),
+      },
+      attributes: ["external_id"],
+    });
 
     const hasSubscription = Boolean(user?.subscriptionName || (customerPref as any).subscriptionName);
     const maxAllowedLeads = hasSubscription ? 20 : 10;
@@ -279,16 +246,117 @@ export const fullenrichLeadGen = async (
       where: { owner_id: userId, status: LeadStatus.NEW },
     });
     const remainingSlots = Math.max(0, maxAllowedLeads - currentNewLeadsCount);
-    const leadsToCreate = remainingSlots > 0 ? scoredLeads.slice(0, remainingSlots) : [];
+    const targetCount = Math.min(totalLeads, remainingSlots);
+    if (targetCount <= 0) {
+      customerPref.leadsGenerationStatus = LeadsGenerationStatus.COMPLETED;
+      await customerPref.save();
+      return { leads: [], needsExpansion: false, missingCount: 0 };
+    }
+
+    const existingIds = new Set(
+      existing.map((lead) => lead.external_id).filter((id): id is string => Boolean(id))
+    );
+    const collectedIds = new Set<string>();
+    const people: any[] = [];
+
+    let searchAfter: string | undefined = searchState.cursor ?? undefined;
+    const seenCursors = new Set<string>(searchAfter ? [searchAfter] : []);
+    const maxSearchPages = 20;
+
+    for (let page = 0; !searchState.exhausted && people.length < targetCount && page < maxSearchPages; page++) {
+      const payload = { ...searchPayload };
+      if (searchAfter) payload.search_after = searchAfter;
+      payload.limit = Math.min(100, targetCount - people.length);
+
+      const response = await fullenrichService.searchPeople(payload);
+      if (!Array.isArray(response.data?.people)) {
+        throw new Error("FullEnrich returned an invalid people search response");
+      }
+      const rawPeople = response.data.people;
+      if (rawPeople.length > payload.limit) {
+        throw new Error("FullEnrich returned more people than requested");
+      }
+
+      if (!rawPeople.length) {
+        searchState.cursor = null;
+        searchState.exhausted = true;
+        break;
+      }
+
+      for (const rawPerson of rawPeople) {
+        const normalized = normalizeFullenrichPerson(rawPerson);
+        if (!normalized.id) throw new Error("FullEnrich returned a person without an ID");
+        if (existingIds.has(normalized.id) || collectedIds.has(normalized.id)) continue;
+
+        collectedIds.add(normalized.id);
+        people.push(normalized);
+      }
+
+      const nextCursor = response.data?.metadata?.search_after;
+      if (typeof nextCursor !== "string" || !nextCursor) {
+        searchState.cursor = null;
+        searchState.exhausted = true;
+        break;
+      }
+      if (seenCursors.has(nextCursor)) {
+        throw new Error("FullEnrich returned a repeated search cursor");
+      }
+      seenCursors.add(nextCursor);
+      searchAfter = nextCursor;
+      searchState.cursor = nextCursor;
+    }
+
+    log.info({ provider: "fullenrich", found: people.length, requested: totalLeads }, "Fullenrich lead search completed");
+
+    let scoredLeads: any[] = [];
+    if (people.length) {
+      const senderProfile = {
+        firstName: user?.firstName || null,
+        lastName: user?.lastName || null,
+        companyName: user?.companyName || null,
+      };
+
+      const evaluationResults = await evaluateLeads(customerPref, people, senderProfile);
+      scoredLeads = buildUserLeads(userId, people, evaluationResults, customerPref, senderProfile);
+      if (scoredLeads.length !== people.length) {
+        throw new Error("Lead evaluation did not return every searched person");
+      }
+    }
 
     const createdLeads = await database.transaction(async (transaction) => {
-      const created = await Leads.bulkCreate(leadsToCreate, { returning: true, transaction });
+      const currentPref = await CustomerPref.findOne({
+        where: { userId },
+        transaction,
+        lock: transaction.LOCK.UPDATE,
+      });
+      if (!currentPref ||
+          !isDeepStrictEqual(currentPref.ICP, icp) ||
+          !isDeepStrictEqual(currentPref.BP, bp) ||
+          !isDeepStrictEqual(currentPref.fullenrichSearchState ?? null, previousState)) {
+        log.info("Lead search results discarded because the profile or search state changed");
+        return null;
+      }
+      const created = await Leads.bulkCreate(
+        scoredLeads.map((lead) => ({ ...lead, fullenrichSearchCycleId: searchState.cycleId })),
+        { returning: true, transaction }
+      );
       await prepareEnrichmentForLeads(userId, organizationId, created, transaction);
+      await currentPref.update({
+        fullenrichSearchState: searchState,
+        leadsGenerationStatus: LeadsGenerationStatus.COMPLETED,
+      }, { transaction });
       return created;
     });
+    if (!createdLeads) return null;
 
-    customerPref.leadsGenerationStatus = LeadsGenerationStatus.COMPLETED;
-    await customerPref.save();
+    if (!people.length) {
+      const message = "No lead found, please update buyer persona";
+      emitLeadGenerationStatus(userId, { status: "completed", message, foundCount: 0 });
+      if (!expand) {
+        emitLeadExpansionPrompt(userId, { missingCount: totalLeads, foundCount: 0, totalLeads });
+      }
+      return { leads: [], message, needsExpansion: !expand, missingCount: totalLeads };
+    }
 
     if (createdLeads.length) {
       emitLeadUpdate(userId, { leadIds: createdLeads.map((lead) => lead.id) });
@@ -315,15 +383,38 @@ export const fullenrichLeadGen = async (
       missingCount: needsExpansion ? totalLeads - createdLeads.length : 0,
     };
   } catch (error: any) {
-    await CustomerPref.update(
-      { leadsGenerationStatus: LeadsGenerationStatus.FAILED },
-      { where: { userId } }
-    );
-
     const providerMessage =
       typeof error?.message === "string" && !/authorization|bearer|api.?key/i.test(error.message)
         ? error.message
         : "Fullenrich lead generation failed";
+
+    if (generationSnapshot) {
+      const snapshot = generationSnapshot;
+      const current = await database.transaction(async (transaction) => {
+        const pref = await CustomerPref.findOne({
+          where: { userId },
+          transaction,
+          lock: transaction.LOCK.UPDATE,
+        });
+        if (!pref ||
+            !isDeepStrictEqual(pref.ICP, snapshot.icp) ||
+            !isDeepStrictEqual(pref.BP, snapshot.bp) ||
+            !isDeepStrictEqual(pref.fullenrichSearchState ?? null, snapshot.previousState)) {
+          return false;
+        }
+        await pref.update({ leadsGenerationStatus: LeadsGenerationStatus.FAILED }, { transaction });
+        return true;
+      });
+      if (!current) {
+        log.error({ provider: "fullenrich", message: providerMessage }, "Stale FullEnrich lead search failed");
+        return null;
+      }
+    } else {
+      await CustomerPref.update(
+        { leadsGenerationStatus: LeadsGenerationStatus.FAILED },
+        { where: { userId } }
+      );
+    }
 
     logger.error(
       {

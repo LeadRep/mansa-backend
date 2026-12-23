@@ -12,6 +12,7 @@ export enum LeadStatus {
 export interface LeadsAttributes {
   id: string;
   external_id: string;
+  fullenrichSearchCycleId?: string | null;
   owner_id: string;
   first_name: string;
   last_name: string;
@@ -57,6 +58,12 @@ Leads.init(
       type: DataTypes.STRING,
       allowNull: true,
       defaultValue: null,
+    },
+    fullenrichSearchCycleId: {
+      type: DataTypes.UUID,
+      allowNull: true,
+      defaultValue: null,
+      field: "fullenrich_search_cycle_id",
     },
     owner_id: {
       type: DataTypes.STRING,

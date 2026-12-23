@@ -1,4 +1,6 @@
 import { Response } from "express";
+import { randomUUID } from "crypto";
+import { isDeepStrictEqual } from "util";
 import { JwtPayload } from "jsonwebtoken";
 import sendResponse from "../../utils/http/sendResponse";
 import { CustomerPref, LeadsGenerationStatus } from "../../models/CustomerPref";
@@ -12,6 +14,7 @@ import logger from "../../logger";
 import { runLeadGeneration } from "../leadsController/leadGenSelector";
 import { getAppSettingsObject } from "../../utils/lemlistIntegrationState";
 import { FullenrichFilterValidationError, getFullenrichSearchFilters } from "../../utils/fullenrichSearchFilters";
+import { newFullenrichSearchState } from "../../utils/fullenrichSearchState";
 
 export const updateCustomerPref = async (
   request: JwtPayload,
@@ -136,8 +139,8 @@ export const updateCustomerPref = async (
 
     // Handle ICP/BP updates if provided
     if (isICPBPUpdate) {
-      const icpChanged = JSON.stringify(customer.ICP) !== JSON.stringify(ICP);
-      const bpChanged = JSON.stringify(customer.BP) !== JSON.stringify(BP);
+      const icpChanged = !isDeepStrictEqual(customer.ICP, ICP);
+      const bpChanged = !isDeepStrictEqual(customer.BP, BP);
       shouldResetLeadGeneration = icpChanged || bpChanged;
 
       updateData.BP = BP;
@@ -201,6 +204,7 @@ export const updateCustomerPref = async (
       updateData.aiQueryParams = null;
       updateData.currentPage = 0;
       updateData.totalPages = 0;
+      updateData.fullenrichSearchState = newFullenrichSearchState(ICP, BP, randomUUID());
     }
 
 
