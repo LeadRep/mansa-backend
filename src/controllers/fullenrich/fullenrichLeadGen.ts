@@ -15,6 +15,8 @@ import {
   resolveFullenrichIndustries,
 } from "../../utils/fullenrichEnums";
 import { isFullenrichPhoneEnrichmentDisabled } from "../../utils/fullenrichConfig";
+import { getFullenrichSearchFilters } from "../../utils/fullenrichSearchFilters";
+import { FULLENRICH_FUNCTIONS } from "../../utils/fullenrichFilterValues";
 import {
   confirmFullenrichJobStart,
   failFullenrichJobStart,
@@ -48,6 +50,19 @@ export const buildFullenrichSearchPayload = (customerPref: CustomerPref) => {
   const bp = (customerPref.BP || {}) as Record<string, any>;
 
   const payload: Record<string, any> = { limit: 100, offset: 0 };
+  const filters = getFullenrichSearchFilters(icp, bp);
+  let functions = filters.functions;
+  let subfunctions = filters.subfunctions;
+  if (filters.mode === "hierarchical" && subfunctions.length > 0) {
+    if (subfunctions.length === FULLENRICH_FUNCTIONS[functions[0]].length) {
+      subfunctions = [];
+    } else {
+      functions = [];
+    }
+  }
+  if (filters.companyTypes.length) payload.current_company_types = toFilterValues(filters.companyTypes, true);
+  if (functions.length) payload.current_position_job_functions = toFilterValues(functions, true);
+  if (subfunctions.length) payload.current_position_sub_functions = toFilterValues(subfunctions, true);
 
   const titles = splitFilterValues([
     bp.role,

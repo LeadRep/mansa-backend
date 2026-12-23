@@ -13,6 +13,8 @@ import { traceFullenrichCall } from "../../utils/fullEnrichTrace";
 import { database } from "../../configs/database/database";
 import { LeadStatus, Leads } from "../../models/Leads";
 import { CANONICAL_INDUSTRIES } from "../../utils/fullenrichEnums";
+import { CANONICAL_INDUSTRIES as FULLENRICH_INDUSTRIES } from "../../utils/fullenrichIndustries";
+import { FULLENRICH_COMPANY_TYPES, FULLENRICH_FUNCTIONS } from "../../utils/fullenrichFilterValues";
 import {
   getFullenrichManagedLeadIdSet,
   getRevealedLeadIdSet,
@@ -146,8 +148,15 @@ const redactFullenrichResultPayload = (
   };
 };
 
-export const getFullenrichIndustries = async (_request: Request, response: Response) =>
-  sendResponse(response, 200, "Fullenrich industries fetched", CANONICAL_INDUSTRIES);
+export const getFullenrichIndustries = async (request: Request, response: Response) =>
+  sendResponse(response, 200, "Fullenrich industries fetched",
+    request.query.scope === "fullenrich" ? FULLENRICH_INDUSTRIES : CANONICAL_INDUSTRIES);
+
+export const getFullenrichFilterValues = async (_request: Request, response: Response) =>
+  sendResponse(response, 200, "Fullenrich filter values fetched", {
+    functions: FULLENRICH_FUNCTIONS,
+    companyTypes: FULLENRICH_COMPANY_TYPES,
+  });
 
 const requireFullenrich = async (request: Request, response: Response) => {
   const userId = request.user?.id;

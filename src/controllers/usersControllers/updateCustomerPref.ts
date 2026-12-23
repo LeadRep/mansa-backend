@@ -11,6 +11,7 @@ import { AIResponse } from "../aiControllers/customerPreference";
 import logger from "../../logger";
 import { runLeadGeneration } from "../leadsController/leadGenSelector";
 import { getAppSettingsObject } from "../../utils/lemlistIntegrationState";
+import { FullenrichFilterValidationError, getFullenrichSearchFilters } from "../../utils/fullenrichSearchFilters";
 
 export const updateCustomerPref = async (
   request: JwtPayload,
@@ -29,6 +30,7 @@ export const updateCustomerPref = async (
   }
 
   try {
+    if (isICPBPUpdate) getFullenrichSearchFilters(ICP, BP);
     const user = await Users.findByPk(userId);
     const removeLimit = process.env.SKIP_LIMIT === "true";
     if (!removeLimit && !user?.subscriptionName) {
@@ -235,6 +237,10 @@ export const updateCustomerPref = async (
     }
     return;
   } catch (error: any) {
+    if (error instanceof FullenrichFilterValidationError) {
+      sendResponse(response, 400, error.message);
+      return;
+    }
     logger.error(error, "Error updating customer preferences:");
     sendResponse(response, 500, "Internal Server Error", null), error.message;
     return;

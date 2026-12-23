@@ -1,5 +1,6 @@
 import express from "express";
 import { customerPreference } from "../controllers/aiControllers/customerPreference";
+import { fullenrichSuggestions } from "../controllers/aiControllers/fullenrichSuggestions";
 import { leadsPrompt } from "../controllers/aiControllers/leadPrompt";
 import { userAuth } from "../middlewares/userAuth";
 import { generateLeads } from "../controllers/scripts/generateLeads";
@@ -41,6 +42,7 @@ aiRoutes.post("/public-chat/lead-capture", captureLead);
 
 // SECURITY: Requires authentication to prevent resource abuse and unauthorized AI operations
 aiRoutes.post("/customer-pref", userAuth, customerPreference);
+aiRoutes.post("/fullenrich-filter-suggestions", userAuth, fullenrichSuggestions);
 aiRoutes.post("/leads-prompt", userAuth, leadsPrompt);
 aiRoutes.get("/test", generateLeads);
 aiRoutes.post("/new", newSignUp);

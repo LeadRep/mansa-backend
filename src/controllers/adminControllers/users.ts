@@ -1,6 +1,7 @@
 import { Request, Response } from "express";
 import Users, { userRole } from "../../models/Users";
 import { CustomerPref } from "../../models/CustomerPref";
+import { FullenrichFilterValidationError, getFullenrichSearchFilters } from "../../utils/fullenrichSearchFilters";
 import sendResponse from "../../utils/http/sendResponse";
 import logger from "../../logger";
 import { Op } from "sequelize";
@@ -69,7 +70,6 @@ export const updateUser = async (req: Request, res: Response) => {
     try {
         const { id } = req.params;
         const updates = req.body;
-
         const user = await Users.findByPk(id);
         if (!user) {
             sendResponse(res, 404, "User not found", null);
@@ -88,6 +88,9 @@ export const updateCustomerPref = async (req: Request, res: Response) => {
     try {
         const { userId } = req.params;
         const updates = req.body;
+        if (updates.ICP !== undefined || updates.BP !== undefined) {
+            getFullenrichSearchFilters(updates.ICP, updates.BP);
+        }
 
         const customerPref = await CustomerPref.findOne({ where: { userId } });
 
@@ -101,6 +104,10 @@ export const updateCustomerPref = async (req: Request, res: Response) => {
         sendResponse(res, 200, "Customer preferences updated successfully", customerPref);
 
     } catch (error: any) {
+        if (error instanceof FullenrichFilterValidationError) {
+            sendResponse(res, 400, error.message);
+            return;
+        }
         logger.error(error, "Error in updateCustomerPref:");
         sendResponse(res, 500, "Internal server error", null, error.message);
     }
