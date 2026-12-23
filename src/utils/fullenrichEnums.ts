@@ -1,3 +1,5 @@
+import { CANONICAL_INDUSTRIES as FULLENRICH_INDUSTRIES } from "./fullenrichIndustries";
+
 export type FullenrichHeadcountFilter = {
   min: number;
   max?: number;
@@ -136,7 +138,7 @@ export const CANONICAL_INDUSTRIES = [
 ] as const;
 
 const canonicalByKey = new Map(
-  CANONICAL_INDUSTRIES.map((industry) => [normalizeKey(industry), industry])
+  FULLENRICH_INDUSTRIES.map((industry) => [normalizeKey(industry), industry])
 );
 
 const INDUSTRY_ALIASES: Record<string, string[]> = {
@@ -161,6 +163,8 @@ const INDUSTRY_ALIASES: Record<string, string[]> = {
   "insurance": ["Insurance"],
   "healthcare": ["Hospitals and Health Care", "Health and Human Services"],
   "health care": ["Hospitals and Health Care", "Health and Human Services"],
+  "hospital and health care": ["Hospitals and Health Care"],
+  "pharmacy": ["Retail Pharmacies"],
   "medical": ["Medical Practices", "Medical Device"],
   "manufacturing": ["Manufacturing"],
   "industrial": ["Industrial Machinery Manufacturing"],

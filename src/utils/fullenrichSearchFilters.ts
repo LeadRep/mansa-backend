@@ -13,12 +13,27 @@ const readSelection = (value: unknown, name: string, allowed: readonly string[])
 export const getFullenrichSearchFilters = (
   icp: Record<string, unknown> | null | undefined,
   bp: Record<string, unknown> | null | undefined
-) => ({
-  companyTypes: readSelection(icp?.fullenrich_company_types, "company type", FULLENRICH_COMPANY_TYPES),
-  functions: readSelection(bp?.fullenrich_functions, "function", Object.keys(FULLENRICH_FUNCTIONS)),
-  subfunctions: readSelection(
+) => {
+  const companyTypes = readSelection(icp?.fullenrich_company_types, "company type", FULLENRICH_COMPANY_TYPES);
+  const functions = readSelection(bp?.fullenrich_functions, "function", Object.keys(FULLENRICH_FUNCTIONS));
+  const subfunctions = readSelection(
     bp?.fullenrich_subfunctions,
     "subfunction",
     Object.values(FULLENRICH_FUNCTIONS).flat()
-  ),
-});
+  );
+  const mode = bp?.fullenrich_filter_mode;
+  if (mode !== undefined && mode !== "hierarchical") {
+    throw new FullenrichFilterValidationError("Invalid FullEnrich filter mode.");
+  }
+  if (
+    mode === "hierarchical" &&
+    subfunctions.length > 0 &&
+    (functions.length !== 1 ||
+      subfunctions.some((value) => !FULLENRICH_FUNCTIONS[functions[0]].includes(value)))
+  ) {
+    throw new FullenrichFilterValidationError(
+      "Subfunctions can only be selected within one FullEnrich function."
+    );
+  }
+  return { companyTypes, functions, subfunctions, mode };
+};

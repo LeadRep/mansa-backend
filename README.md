@@ -78,12 +78,21 @@ from **Enrich all**. Leads with FullEnrich jobs remain masked until revealed.
 FullEnrich-enabled users can optionally select company types in ICP and
 functions and subfunctions in Buyer Persona under Lead Settings. Existing
 profiles remain unrestricted until selections are made. Values within a filter
-are alternatives; different filters are combined. These affect people searches,
-not the fields requested during contact enrichment.
+are alternatives; different filters are combined. Users can select multiple
+whole functions or select subfunctions within one function. A partial selection
+searches by subfunction; whole selections search by function. Previously saved
+function and subfunction filters retain their original combined behavior until
+the user changes them. These affect people searches, not the fields requested
+during contact enrichment.
+
+FullEnrich-enabled users can request AI filter suggestions from their current
+profile in Lead Settings. Suggestions remain a draft until applied and saved;
+uncertain fields are left unrestricted. Signup's profile generation is unchanged.
 
 The supported values are a snapshot of FullEnrich's
 [accepted filter values](https://docs.fullenrich.com/api/v2/general/enums).
-Update `src/utils/fullenrichFilterValues.ts` when the provider's list changes.
+Update `src/utils/fullenrichFilterValues.ts` and
+`src/utils/fullenrichIndustries.ts` when the provider's lists change.
 
 ## Known gaps
 
