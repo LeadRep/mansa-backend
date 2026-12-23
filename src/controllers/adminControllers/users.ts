@@ -1,7 +1,10 @@
 import { Request, Response } from "express";
+import { randomUUID } from "crypto";
+import { isDeepStrictEqual } from "util";
 import Users, { userRole } from "../../models/Users";
 import { CustomerPref } from "../../models/CustomerPref";
 import { FullenrichFilterValidationError, getFullenrichSearchFilters } from "../../utils/fullenrichSearchFilters";
+import { newFullenrichSearchState } from "../../utils/fullenrichSearchState";
 import sendResponse from "../../utils/http/sendResponse";
 import logger from "../../logger";
 import { Op } from "sequelize";
@@ -100,6 +103,11 @@ export const updateCustomerPref = async (req: Request, res: Response) => {
             return;
         }
 
+        const icp = updates.ICP === undefined ? customerPref.ICP : updates.ICP;
+        const bp = updates.BP === undefined ? customerPref.BP : updates.BP;
+        if (!isDeepStrictEqual(customerPref.ICP, icp) || !isDeepStrictEqual(customerPref.BP, bp)) {
+            updates.fullenrichSearchState = newFullenrichSearchState(icp, bp, randomUUID());
+        }
         await customerPref.update(updates);
         sendResponse(res, 200, "Customer preferences updated successfully", customerPref);
 

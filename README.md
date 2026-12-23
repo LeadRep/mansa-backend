@@ -92,6 +92,12 @@ work use. Standard search pricing is up to 0.25 credit per returned person or
 company; standard enrichment pricing is up to 1 credit per work email and 10 per
 mobile. Custom plans may differ.
 
+Apply the FullEnrich search-state migration before deploying pagination changes.
+Refreshes continue from the saved cursor for the same ICP and buyer persona.
+Changing either starts a new search cycle, where older leads can appear again.
+Existing profiles start at the first page when this migration is deployed;
+FullEnrich cursors from earlier searches were not stored.
+
 Typed company searches use FullEnrich; browsing without a search uses saved
 companies. Location and revenue matching can differ from Apollo, and revenue
 filters use overlapping FullEnrich brackets. Company People searches use

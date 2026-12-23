@@ -7,6 +7,10 @@ const { updateCustomerPref } = require('../dist/controllers/usersControllers/upd
 const admin = require('../dist/controllers/adminControllers/users');
 const { getFullenrichSearchFilters } = require('../dist/utils/fullenrichSearchFilters');
 const { FULLENRICH_FUNCTIONS } = require('../dist/utils/fullenrichFilterValues');
+const Users = require('../dist/models/Users').default;
+const { CustomerPref } = require('../dist/models/CustomerPref');
+const { Leads } = require('../dist/models/Leads');
+const selector = require('../dist/controllers/leadsController/leadGenSelector');
 
 test('legacy profiles do not implicitly gain new search restrictions', () => {
   const payload = buildFullenrichSearchPayload({
@@ -107,4 +111,65 @@ test('invalid saved filters are rejected rather than silently broadening searche
   }, response);
   assert.equal(status, 400);
   assert.match(body.message, /Invalid FullEnrich company type selection/);
+});
+
+test('profile updates reset the cursor only when ICP or BP actually changes', async (t) => {
+  const state = { cursor: 'saved-cursor' };
+  const pref = {
+    ICP: { industry: 'Finance', company_size: 'small' },
+    BP: { role: 'Director' },
+    fullenrichSearchState: state,
+    async update(values) { Object.assign(this, values); },
+  };
+  t.mock.method(Users, 'findByPk', async () => ({ subscriptionName: 'paid' }));
+  t.mock.method(CustomerPref, 'findOne', async () => pref);
+  t.mock.method(Leads, 'update', async () => [0]);
+  const generate = t.mock.method(selector, 'runLeadGeneration', async () => null);
+  const response = {
+    status(code) { this.statusCode = code; return this; },
+    json(body) { this.body = body; return this; },
+  };
+
+  await updateCustomerPref({
+    user: { id: 'user-1' },
+    body: { ICP: { company_size: 'small', industry: 'Finance' }, BP: { role: 'Director' } },
+  }, response);
+  assert.equal(response.statusCode, 200);
+  assert.equal(pref.fullenrichSearchState, state);
+  assert.equal(generate.mock.calls.length, 0);
+
+  await updateCustomerPref({
+    user: { id: 'user-1' },
+    body: { ICP: pref.ICP, BP: { role: 'Manager' } },
+  }, response);
+  assert.equal(response.statusCode, 200);
+  assert.equal(pref.fullenrichSearchState.cursor, null);
+  assert.equal(pref.fullenrichSearchState.exhausted, false);
+  assert.ok(pref.fullenrichSearchState.cycleId);
+  assert.deepEqual(pref.fullenrichSearchState.bp, { role: 'Manager' });
+  assert.equal(generate.mock.calls.length, 1);
+});
+
+test('admin profile changes start a new search cycle even without prior search state', async (t) => {
+  const pref = {
+    ICP: { industry: 'Finance' },
+    BP: { role: 'Director' },
+    fullenrichSearchState: null,
+    async update(values) { Object.assign(this, values); },
+  };
+  t.mock.method(CustomerPref, 'findOne', async () => pref);
+  const response = {
+    status(code) { this.statusCode = code; return this; },
+    json(body) { this.body = body; return this; },
+  };
+
+  await admin.updateCustomerPref({
+    params: { userId: 'user-1' },
+    body: { ICP: { industry: 'Technology' } },
+  }, response);
+  assert.equal(response.statusCode, 200);
+  assert.deepEqual(pref.fullenrichSearchState.icp, { industry: 'Technology' });
+  assert.deepEqual(pref.fullenrichSearchState.bp, { role: 'Director' });
+  assert.ok(pref.fullenrichSearchState.cycleId);
+  assert.equal(pref.fullenrichSearchState.cursor, null);
 });
