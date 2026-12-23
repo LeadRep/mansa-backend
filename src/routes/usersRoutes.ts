@@ -39,6 +39,7 @@ import {
   userCompanyFilterOptions,
 } from "../controllers/usersControllers/userCompanies";
 import { searchCompanyPeople } from "../controllers/usersControllers/companyPeople";
+import { startUserSearchContactEnrichment, getUserSearchContactEnrichment } from "../controllers/fullenrich/searchContactEnrichment";
 import {
   uploadProfilePicture,
   getUserProfile,
@@ -119,6 +120,8 @@ usersRoutes.get("/leads/revealed", userAuth, getUserLeadReveals);
 usersRoutes.get("/companies", userAuth, userCompanies);
 usersRoutes.get("/companies/filter-options", userAuth, userCompanyFilterOptions);
 usersRoutes.get("/companies/:companyId/people", userAuth, searchCompanyPeople);
+usersRoutes.post("/contact-search/enrich", userAuth, startUserSearchContactEnrichment);
+usersRoutes.get("/contact-search/enrich/:jobId", userAuth, getUserSearchContactEnrichment);
 usersRoutes.post("/leads/share", userAuth, shareLeads);
 usersRoutes.post("/leads/:leadId/intro-mail", userAuth, getOrGenerateLeadIntroMail);
 usersRoutes.post(

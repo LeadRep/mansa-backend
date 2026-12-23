@@ -1,4 +1,3 @@
-import { withLeadGenContext } from "../../utils/leadGenLogger";
 import { Request, Response } from "express";
 import Users, {userRole} from "../../models/Users";
 import Invitations from "../../models/Invitations";
@@ -8,7 +7,7 @@ import { v4 } from "uuid";
 import {hashPassword} from "../../utils/services/password";
 import {CustomerPref} from "../../models/CustomerPref";
 import {createDeal} from "../usersControllers/deals/createDeal";
-import {step2LeadGen} from "../leadsController/step2LeadGen";
+import {runLeadGeneration} from "../leadsController/leadGenSelector";
 import Organizations from "../../models/Organizations";
 import {subscriptionNameToRefreshLeads} from "../../utils/services/subscriptionNameToRefreshLeads";
 
@@ -162,8 +161,8 @@ export const AcceptInvite = async (request: Request, response: Response) => {
         // Mark invitation as accepted
         await invitation.update({ status: "accepted" });
 
-        withLeadGenContext(user.id, { version: "v1", trigger: "invitation_accepted" }, () => step2LeadGen(user.id, 10)).catch((err: any) => {
-            logger.error(err, "step2LeadGen error after accepting invite");
+        runLeadGeneration(user.id, 10, false, false, "invitation_accepted").catch((error: unknown) => {
+            logger.error({ err: error, userId: user.id }, "Invitation lead generation failed");
         });
 
         const rawUser = typeof (user as any).toJSON === "function" ? (user as any).toJSON() : user;

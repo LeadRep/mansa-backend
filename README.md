@@ -73,6 +73,39 @@ npm run apollo:refresh:enqueue -- --runId="$RUN_ID" --requestedBy="ops" --all=tr
 Leads without FullEnrich jobs retain their existing contacts and are excluded
 from **Enrich all**. Leads with FullEnrich jobs remain masked until revealed.
 
+The FullEnrich default rollout migration enables it for existing organizations
+and changes the database default for new organizations. Lead generation uses
+FullEnrich only; disabling the module does not fall back to Apollo. Rolling back
+the migration restores the old default but does not disable existing
+organizations. Deploy the migration before the application, and configure
+`FULLENRICH_API_KEY` and `FULLENRICH_WEBHOOK_URL` before enabling generation.
+Apply the company-identity and contact-search job migrations as well. The
+webhook must receive the original request body and a valid FullEnrich signature.
+
+Lead generation, including after invitation acceptance, searches FullEnrich
+automatically, but new contact enrichment
+starts only after the user confirms the displayed cost. Standard lead cards
+and Company People request work email only: FullEnrich does not establish whether
+a mobile number is used for work. Admin search can optionally enrich emails and
+mobile numbers after confirmation; exported mobiles are labeled unverified for
+work use. Standard search pricing is up to 0.25 credit per returned person or
+company; standard enrichment pricing is up to 1 credit per work email and 10 per
+mobile. Custom plans may differ.
+
+Typed company searches use FullEnrich; browsing without a search uses saved
+companies. Location and revenue matching can differ from Apollo, and revenue
+filters use overlapping FullEnrich brackets. Company People searches use
+FullEnrich profiles rather than previously cached Apollo contacts. FullEnrich
+company IDs are stored separately and may produce a second saved company for
+an existing Apollo record; no automatic cross-provider merge is performed.
+
+Contact-search jobs are user-owned and recoverable in the same browser tab.
+Ambiguous start failures must be checked in the FullEnrich dashboard before
+retrying; the UI blocks another request until the user acknowledges that check.
+
+The admin utility `/generate-leads/:page/:endPage` and Apollo ACI refresh and
+ETF export scripts still depend on Apollo; they have not been migrated.
+
 ## FullEnrich search filters
 
 FullEnrich-enabled users can optionally select company types in ICP and

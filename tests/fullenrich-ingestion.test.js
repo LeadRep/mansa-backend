@@ -98,6 +98,28 @@ test('release waits for complete terminal results, then reveals all leads', asyn
   assert.equal(contacts.get('lead-1').email, 'first@example.org');
 });
 
+test('work-email-only jobs do not save unrequested or generic contact data', async (t) => {
+  const job = makeJob();
+  job.lead_ids = ['lead-1'];
+  job.request_payload = { data: [{
+    custom: { lead_id: 'lead-1' },
+    enrich_fields: ['contact.work_emails'],
+  }] };
+  const { contacts } = setup(t, job);
+  await ingestFullenrichResult(job.id, {
+    status: 'FINISHED',
+    data: [{
+      custom: { lead_id: 'lead-1' },
+      contact_info: {
+        most_probable_email: { email: 'personal@example.org' },
+        most_probable_phone: { number: '+123', line_type: 'MOBILE' },
+      },
+    }],
+  });
+  assert.equal(contacts.get('lead-1').email, undefined);
+  assert.equal(contacts.get('lead-1').phone, undefined);
+});
+
 test('failed jobs can release, but successful jobs require ingestion', async (t) => {
   const job = makeJob();
   const { releases } = setup(t, job);

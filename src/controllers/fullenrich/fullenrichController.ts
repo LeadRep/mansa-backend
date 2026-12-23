@@ -30,6 +30,8 @@ import {
   getFullenrichResultRecords,
   ingestFullenrichResult,
   refreshPendingFullenrichJob,
+  startPendingFullenrichJob,
+  isValidFullenrichContact,
 } from "../../utils/fullenrichIngestion";
 
 type FullenrichContactField = "email" | "phone";
@@ -113,6 +115,7 @@ const getFieldState = (
   resultsIngested: boolean
 ): string => {
   if (!isMissingContactValue(value)) return "Found";
+  if (status === "NOT_STARTED" || status === "SUPERSEDED") return "Not searched";
   if (failedJobStatuses.has(status)) return "Failed";
   if (successfulJobStatuses.has(status) && resultsIngested) return "Not found";
   return "Searching";
@@ -354,6 +357,7 @@ export const releaseFullenrichResults = async (request: Request, response: Respo
     });
 
     let releaseResult = { complete: false, leadIds: [] as string[] };
+    const jobsToStart: FullenrichEnrichmentJob[] = [];
     await database.transaction(async (transaction) => {
       const lockedJobs = await FullenrichEnrichmentJob.findAll({
         where: { id: { [Op.in]: selectedJobs.map((job) => job.id) } },
@@ -380,18 +384,58 @@ export const releaseFullenrichResults = async (request: Request, response: Respo
         }
       }
 
-      await Promise.all(
-        lockedJobs.map((job) =>
-          job.update(
-            {
-              release_requested_at: new Date(),
-              release_request_id: releaseRequestId,
-              release_lead_ids: leadIdsByJob.get(job.id) || [],
-            },
-            { transaction }
-          )
-        )
-      );
+      const prepared: Array<{ job: FullenrichEnrichmentJob; contact: Record<string, unknown>; leadId: string }> = [];
+      for (const job of lockedJobs) {
+        const selectedLeadIds = leadIdsByJob.get(job.id) || [];
+        if (job.status !== "NOT_STARTED") {
+          await job.update({
+            release_requested_at: new Date(),
+            release_request_id: releaseRequestId,
+            release_lead_ids: selectedLeadIds,
+          }, { transaction });
+          continue;
+        }
+        const data = job.request_payload?.data;
+        const contact: unknown = Array.isArray(data) && data.length === 1 ? data[0] : undefined;
+        const custom = isValidFullenrichContact(contact) &&
+          typeof contact.custom === "object" && contact.custom !== null && !Array.isArray(contact.custom)
+          ? contact.custom as Record<string, unknown> : undefined;
+        if (selectedLeadIds.length !== 1 || !isValidFullenrichContact(contact) || custom?.lead_id !== selectedLeadIds[0]) {
+          await job.update({
+            status: "FAILED",
+            error_message: "This lead does not have enough information for enrichment.",
+            release_requested_at: new Date(),
+            release_request_id: releaseRequestId,
+            release_lead_ids: selectedLeadIds,
+          }, { transaction });
+          continue;
+        }
+        prepared.push({ job, contact, leadId: selectedLeadIds[0] });
+      }
+
+      if (prepared.length) {
+        const jobId = crypto.randomUUID();
+        const name = `Lead generation enrichment ${gate.userId} [job:${jobId}]`;
+        const data = prepared.map(({ contact }) => ({
+          ...contact,
+          custom: { ...(contact.custom as Record<string, unknown>), job_id: jobId },
+        }));
+        const batch = await FullenrichEnrichmentJob.create({
+          id: jobId,
+          user_id: gate.userId,
+          organization_id: gate.organization.organization_id,
+          lead_ids: prepared.map(({ leadId }) => leadId),
+          enrichment_id: `starting-${crypto.randomUUID()}`,
+          name,
+          status: "PENDING_START",
+          request_payload: { name, data },
+          release_requested_at: new Date(),
+          release_request_id: releaseRequestId,
+          release_lead_ids: prepared.map(({ leadId }) => leadId),
+        }, { transaction });
+        await Promise.all(prepared.map(({ job }) => job.update({ status: "SUPERSEDED" }, { transaction })));
+        jobsToStart.push(batch);
+      }
 
       releaseResult = await completeFullenrichReleaseRequest(
         releaseRequestId,
@@ -400,6 +444,8 @@ export const releaseFullenrichResults = async (request: Request, response: Respo
         transaction
       );
     });
+
+    await Promise.all(jobsToStart.map((job) => startPendingFullenrichJob(job)));
 
     const revealedLeads = releaseResult.complete
       ? await Leads.findAll({
@@ -574,6 +620,8 @@ export const getFullenrichJobsForLeads = async (request: Request, response: Resp
         "last_result_poll_at",
         "request_payload",
         "createdAt",
+        "updatedAt",
+        "error_message",
         "release_requested_at",
         "release_request_id",
         "release_lead_ids",
@@ -666,6 +714,7 @@ export const getFullenrichJobsForLeads = async (request: Request, response: Resp
         id: job.id,
         lead_ids: job.lead_ids,
         status: job.status,
+        error_message: job.error_message,
         result_poll_failed: pollErrors.has(job.id),
         requested_fields: requestedFields,
         createdAt: job.createdAt,
@@ -735,22 +784,22 @@ export const fullenrichWebhook = async (request: Request, response: Response) =>
   const rawBody = Buffer.isBuffer(request.body) ? request.body : Buffer.from(JSON.stringify(request.body || {}));
   const signature = request.header("X-Signature-SHA1");
 
-//   if (!verifyFullenrichWebhookSignature(rawBody, signature)) {
-//     traceFullenrichCall({
-//       direction: "inbound",
-//       operation: "fullenrichWebhook",
-//       method: "POST",
-//       endpoint: "/v1/fullenrich/webhook",
-//       statusCode: 401,
-//       success: false,
-//       requestPayload: {
-//         signaturePresent: Boolean(signature),
-//         rawBodyBytes: rawBody.length,
-//       },
-//       errorMessage: "Invalid Fullenrich webhook signature",
-//     });
-//     return response.status(401).json({ status: "error", message: "Invalid Fullenrich webhook signature" });
-//   }
+  if (!verifyFullenrichWebhookSignature(rawBody, signature)) {
+    traceFullenrichCall({
+      direction: "inbound",
+      operation: "fullenrichWebhook",
+      method: "POST",
+      endpoint: "/v1/fullenrich/webhook",
+      statusCode: 401,
+      success: false,
+      requestPayload: {
+        signaturePresent: Boolean(signature),
+        rawBodyBytes: rawBody.length,
+      },
+      errorMessage: "Invalid Fullenrich webhook signature",
+    });
+    return response.status(401).json({ status: "error", message: "Invalid Fullenrich webhook signature" });
+  }
 
   try {
     const payload = JSON.parse(rawBody.toString("utf8"));

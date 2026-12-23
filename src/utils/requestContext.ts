@@ -10,7 +10,7 @@ export interface RequestUserContext {
 
 export interface LeadGenContext {
   runId: string;
-  version: "v1" | "v2";
+  version: "v1" | "v2" | "fullenrich";
   trigger: string;
   restart?: boolean;
   expand?: boolean;

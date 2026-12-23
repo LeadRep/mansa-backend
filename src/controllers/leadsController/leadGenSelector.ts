@@ -1,10 +1,5 @@
-import { step2LeadGen } from "./step2LeadGen";
-import { leadGenV2 } from "../leadGenV2";
-import logger from "../../logger";
-import Users from "../../models/Users";
 import { CustomerPref, LeadsGenerationStatus } from "../../models/CustomerPref";
 import { getLeadGenLogger, withLeadGenContext } from "../../utils/leadGenLogger";
-import { isFullenrichEnabledForUser } from "../../utils/fullenrichModule";
 import { fullenrichLeadGen } from "../fullenrich/fullenrichLeadGen";
 
 export const runLeadGeneration = async (
@@ -14,14 +9,9 @@ export const runLeadGeneration = async (
   expand?: boolean,
   trigger: string = "unknown",
 ) => {
-  const model = String(process.env.LEADGEN_MODEL || "")
-    .trim()
-    .toLowerCase();
-  const version = model === "v2" ? "v2" : "v1";
-
   return withLeadGenContext(
     userId,
-    { version, trigger, restart: Boolean(restart), expand: Boolean(expand) },
+    { version: "fullenrich", trigger, restart: Boolean(restart), expand: Boolean(expand) },
     async () => {
       const log = getLeadGenLogger();
       try {
@@ -34,23 +24,17 @@ export const runLeadGeneration = async (
           return null;
         }
 
-        const fullenrichEnabled = await isFullenrichEnabledForUser(userId);
-
         log.info(
           {
             totalLeads,
             restart: Boolean(restart),
             expand: Boolean(expand),
-            provider: fullenrichEnabled ? "fullenrich" : "apollo",
+            provider: "fullenrich",
           },
-          `Lead generation requested, running ${fullenrichEnabled ? "Fullenrich" : `leadGen ${version}`} lead search`,
+          "Lead generation requested, running Fullenrich lead search",
         );
         const startedAt = Date.now();
-        const result = fullenrichEnabled
-          ? await fullenrichLeadGen(userId, totalLeads, restart, expand)
-          : version === "v2"
-            ? await leadGenV2(userId, totalLeads, restart, expand)
-            : await step2LeadGen(userId, totalLeads, restart);
+        const result = await fullenrichLeadGen(userId, totalLeads, restart, expand);
         log.info(
           { durationMs: Date.now() - startedAt, success: result !== null },
           "Lead generation run finished",

@@ -9,12 +9,11 @@ const Job = require('../dist/models/FullenrichEnrichmentJob').default;
 const Reveal = require('../dist/models/UserLeadReveal').default;
 const trace = require('../dist/utils/fullEnrichTrace');
 const { fullenrichService } = require('../dist/utils/http/services/fullenrichService');
-const { startBulkEnrichmentForLeads } = require('../dist/controllers/fullenrich/fullenrichLeadGen');
+const { prepareEnrichmentForLeads } = require('../dist/controllers/fullenrich/fullenrichLeadGen');
 const { fullenrichWebhook } = require('../dist/controllers/fullenrich/fullenrichController');
-const { confirmFullenrichJobStart } = require('../dist/utils/fullenrichIngestion');
+const { confirmFullenrichJobStart, startPendingFullenrichJob } = require('../dist/utils/fullenrichIngestion');
 
 const transaction = { LOCK: { UPDATE: 'UPDATE' } };
-const log = { info() {}, warn() {}, error() {} };
 const key = 'test-fullenrich-webhook-key';
 
 function response() {
@@ -70,6 +69,11 @@ function setup(t) {
     job?.enrichment_id === where.enrichment_id ? job : null);
   t.mock.method(Job, 'findByPk', async (id) => job?.id === id ? job : null);
   t.mock.method(Job, 'findAll', async () => job ? [job] : []);
+  t.mock.method(Job, 'update', async (changes, { where }) => {
+    if (!job || job.id !== where.id || job.status !== where.status) return [0];
+    Object.assign(job, changes);
+    return [1];
+  });
   t.mock.method(Leads, 'findOne', async () => ({
     update: async (changes) => Object.assign(contact, changes),
   }));
@@ -106,9 +110,12 @@ for (const responseLost of [false, true]) {
       return { data: { enrichment_id: 'provider-1', status: 'CREATED', cost: { credits: 0 } } };
     });
 
-    await startBulkEnrichmentForLeads('user-1', 'org-1', [
-      { id: 'lead-1', first_name: 'First', last_name: 'Last' },
-    ], log);
+    await prepareEnrichmentForLeads('user-1', 'org-1', [
+      { id: 'lead-1', first_name: 'First', last_name: 'Last', organization: { domain: 'example.org' } },
+    ], transaction);
+    getJob().status = 'PENDING_START';
+    getJob().release_request_id = 'release-1';
+    await startPendingFullenrichJob(getJob());
     const job = getJob();
     assert.equal(job.enrichment_id, 'provider-1');
     assert.equal(job.status, 'FINISHED');
@@ -117,7 +124,7 @@ for (const responseLost of [false, true]) {
   });
 }
 
-test('unknown unsigned callbacks are retried instead of binding a job', async (t) => {
+test('unsigned callbacks cannot bind a job', async (t) => {
   setup(t);
   let lookups = 0;
   Job.findByPk.mock.mockImplementation(async () => { lookups++; return null; });
@@ -127,7 +134,7 @@ test('unknown unsigned callbacks are retried instead of binding a job', async (t
     status: 'FINISHED',
     data: [{ custom: { job_id: crypto.randomUUID(), lead_id: 'lead-1' } }],
   }, false), res);
-  assert.equal(res.statusCode, 503);
+  assert.equal(res.statusCode, 401);
   assert.equal(lookups, 0);
 });
 
@@ -147,7 +154,12 @@ test('a signed terminal callback without records correlates through the job name
     assert.equal(res.statusCode, 200);
     return { data: { enrichment_id: 'provider-1', status: 'CREATED' } };
   });
-  await startBulkEnrichmentForLeads('user-1', 'org-1', [{ id: 'lead-1' }], log);
+  await prepareEnrichmentForLeads('user-1', 'org-1', [
+    { id: 'lead-1', linkedin_url: 'https://www.linkedin.com/in/example' },
+  ], transaction);
+  getJob().status = 'PENDING_START';
+  getJob().release_request_id = 'release-1';
+  await startPendingFullenrichJob(getJob());
   assert.equal(getJob().enrichment_id, 'provider-1');
   assert.equal(getJob().status, 'CANCELED');
   assert.equal(releases.length, 1);

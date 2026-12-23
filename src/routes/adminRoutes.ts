@@ -11,6 +11,7 @@ import {
 } from "../controllers/adminControllers/users";
 import { getGeneralLeads } from "../controllers/adminControllers/leads";
 import { generateLeadsAdmin } from "../controllers/adminControllers/generateLeads";
+import { startAdminSearchContactEnrichment, getAdminSearchContactEnrichment } from "../controllers/fullenrich/searchContactEnrichment";
 import { adminInviteUser } from "../controllers/adminControllers/adminInviteUser";
 import { getCompanies } from "../controllers/adminControllers/companies";
 import {
@@ -77,6 +78,8 @@ adminRoutes.put("/users/:userId/preferences", updateCustomerPref);
 
 // Leads Routes
 adminRoutes.post("/leads/search", generateLeadsAdmin);
+adminRoutes.post("/contact-search/enrich", startAdminSearchContactEnrichment);
+adminRoutes.get("/contact-search/enrich/:jobId", getAdminSearchContactEnrichment);
 adminRoutes.get("/leads", getGeneralLeads);
 
 // Companies Routes
