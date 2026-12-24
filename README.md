@@ -133,6 +133,31 @@ The supported values are a snapshot of FullEnrich's
 Update `src/utils/fullenrichFilterValues.ts` and
 `src/utils/fullenrichIndustries.ts` when the provider's lists change.
 
+## Moments (job moves)
+
+Moments finds people matching a user's ICP and buyer persona who changed job in
+the last 90 days, and lists them on the Moments page with old and new role,
+start date and source. It reads the profile only and never changes leads,
+search state or refresh allowances.
+
+It is **off by default per organization**. An admin turns it on under Admin >
+Users > user details. While off, the menu item is hidden, the API returns 403
+and no scans run. Run the `20261224120000_create_moments` migration before
+deploying this code.
+
+Scans run on Mondays at 05:00 Berlin time, for up to 50 new people per user.
+Only users seen in the last 14 days and not blocked are scanned, most recently
+active first. The manual command below skips this activity check.
+`MOMENTS_MONTHLY_CREDIT_CAP` limits FullEnrich credits per organization per
+calendar month (UTC). The default is 25; 0 stops all scans. To scan now, using
+real credits:
+
+```bash
+npm run moments:scan -- --userId=<uuid> --maxPeople=50
+```
+
+FullEnrich updates its database monthly, so recent moves can appear late.
+
 ## Known gaps
 
 The AI `get_lead_by_id` and `list_leads` tools in

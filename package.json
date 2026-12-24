@@ -14,6 +14,7 @@
     "apollo:refresh:fetch": "node dist/scripts/apolloRefresh/fetchAciLeadRefresh.js",
     "apollo:refresh:apply": "node dist/scripts/apolloRefresh/applyAciLeadRefresh.js",
     "apollo:refresh:apply:dry": "node dist/scripts/apolloRefresh/applyAciLeadRefresh.js --dryRun=true",
+    "moments:scan": "node dist/scripts/scanMoments.js",
     "export:etf-leads": "npx tsx src/scripts/exportEtfSalesLeads.ts"
   },
   "keywords": [],

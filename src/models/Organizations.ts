@@ -16,6 +16,7 @@ export interface OrganizationsAttributes {
     demoAccount?: boolean;
     shareLeads?: boolean;
     fullenrichModule?: boolean;
+    momentsModule?: boolean;
     nextRefresh?: Date;
 }
 
@@ -114,6 +115,12 @@ Organizations.init(
           allowNull: false,
           defaultValue: true,
           field: "fullenrich_module", // Maps to snake_case in DB
+        },
+        momentsModule: {
+          type: DataTypes.BOOLEAN,
+          allowNull: false,
+          defaultValue: false,
+          field: "moments_module",
         }
     },
     {

@@ -8,6 +8,7 @@ import {
   updateCustomerPref,
   createAdmin,
   updateOrganizationFullenrichModule,
+  updateOrganizationMomentsModule,
 } from "../controllers/adminControllers/users";
 import { getGeneralLeads } from "../controllers/adminControllers/leads";
 import { generateLeadsAdmin } from "../controllers/adminControllers/generateLeads";
@@ -75,6 +76,7 @@ adminRoutes.get("/users", getAllUsers);
 adminRoutes.get("/users/:id", getUserDetails);
 adminRoutes.put("/users/:id", updateUser);
 adminRoutes.put("/users/:userId/preferences", updateCustomerPref);
+adminRoutes.put("/organizations/:organizationId/moments-module", updateOrganizationMomentsModule);
 
 // Leads Routes
 adminRoutes.post("/leads/search", generateLeadsAdmin);

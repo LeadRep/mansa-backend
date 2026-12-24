@@ -58,10 +58,16 @@ export const getUserDetails = async (req: Request, res: Response) => {
         }
 
         const customerPref = await CustomerPref.findOne({ where: { userId: id } });
+        const organization = user.organization_id
+            ? await Organizations.findByPk(user.organization_id, {
+                attributes: ["organization_id", "name", "momentsModule"],
+            })
+            : null;
 
         sendResponse(res, 200, "User details fetched successfully", {
             user,
             customerPref,
+            organization,
         });
     } catch (error: any) {
         logger.error(error, "Error in getUserDetails:");
@@ -210,5 +216,32 @@ export const updateOrganizationFullenrichModule = async (
     } catch (error: any) {
         logger.error(error, "Error updating organization Fullenrich module:");
         sendResponse(res, 500, "Internal server error", null, error.message);
+    }
+};
+
+export const updateOrganizationMomentsModule = async (req: Request, res: Response) => {
+    try {
+        const enabled = req.body?.enabled;
+        if (typeof enabled !== "boolean") {
+            sendResponse(res, 400, "enabled must be a boolean");
+            return;
+        }
+
+        const organization = await Organizations.findByPk(req.params.organizationId);
+        if (!organization) {
+            sendResponse(res, 404, "Organization not found");
+            return;
+        }
+
+        await organization.update({ momentsModule: enabled });
+        sendResponse(res, 200, "Moments module updated", {
+            organization: {
+                organization_id: organization.organization_id,
+                momentsModule: Boolean(organization.momentsModule),
+            },
+        });
+    } catch (error: any) {
+        logger.error(error, "Error updating organization Moments module:");
+        sendResponse(res, 500, "Internal server error");
     }
 };
