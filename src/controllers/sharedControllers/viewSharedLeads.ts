@@ -4,12 +4,14 @@ import SharedLeads from "../../models/SharedLeads";
 import {ArchivedSharedLeads} from "../../models/Leads";
 import { Op } from "sequelize";
 import sendResponse from "../../utils/http/sendResponse";
+import { serializeLeadContactsForUser } from "../../utils/revealedLeadContacts";
+import { toPublicSharedLead } from "../../utils/publicSharedLead";
 
 
 export const viewSharedLeads = async (req: Request, res: Response) => {
     try {
         const { token } = req.params as { token: string };
-        logger.info(`Viewing shared leads with token: ${token}`);
+        logger.info("Viewing shared leads");
         // Validate token format
         if (!token || token.length !== 64) {
             sendResponse(res, 400, 'Invalid share token');
@@ -33,6 +35,8 @@ export const viewSharedLeads = async (req: Request, res: Response) => {
         const leads = await ArchivedSharedLeads.findAll({where: {id: {
                     [Op.in]: sharedLeads.leadIds
         }}})
+        // Viewers see contacts only where the person sharing has revealed them.
+        const visibleLeads = await serializeLeadContactsForUser(sharedLeads.userId, leads);
 
         SharedLeads.increment('accessedCount', {
             by: 1,
@@ -49,7 +53,7 @@ export const viewSharedLeads = async (req: Request, res: Response) => {
         sendResponse(res, 200,
             "Shared leads retrieved successfully",
             {
-                leads: leads,
+                leads: visibleLeads.map(toPublicSharedLead),
                 expiresAt: sharedLeads.expiresAt,
                 isReadOnly: true
             }

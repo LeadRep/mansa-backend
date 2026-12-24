@@ -1,10 +1,12 @@
 import { sendEmail } from "../../../configs/email/emailConfig";
 import dotenv from "dotenv";
 import logger from "../../../logger";
+import { createLoginLink } from "../../services/loginLink";
 
 dotenv.config();
 export const sequence1 = async(to: string, firstName: string, userId: string) => {
   try {
+    const loginLink = await createLoginLink(userId);
     await sendEmail(
       to,
       `${firstName}, see how €587,000 pipeline started with 10 leads`,
@@ -90,7 +92,7 @@ export const sequence1 = async(to: string, firstName: string, userId: string) =>
         <p>I've added bonus credits that disappear in <span class="highlight">48 hours</span>:</p>
 
         <p>
-            <a href="${process.env.APP_DOMAIN}/user-sequence/${userId}" class="cta-link">Grab them here (30-second upgrade) →</a>
+            <a href="${loginLink}" class="cta-link">Grab them here (30-second upgrade) →</a>
         </p>
 
         <p>Any questions? Hit reply and it lands in my inbox.</p>

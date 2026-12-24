@@ -135,12 +135,14 @@ Update `src/utils/fullenrichFilterValues.ts` and
 
 ## Known gaps
 
-After enrichment saves contacts, a user can bypass contact masking by creating a
-share link: [shareLeads.ts](src/controllers/usersControllers/shareLeads.ts)
-archives raw contacts, and
-[viewSharedLeads.ts](src/controllers/sharedControllers/viewSharedLeads.ts)
-returns them without checking reveal grants. The AI `get_lead_by_id` tool in
-[agentTools.ts](src/utils/services/ai/agentTools.ts) also returns raw email and
-phone values.
+The AI `get_lead_by_id` and `list_leads` tools in
+[agentTools.ts](src/utils/services/ai/agentTools.ts) return raw contact values
+without checking reveal grants. Apply the same reveal policy to AI reads.
 
-Apply the same reveal policy to shared snapshots, shared responses, and AI reads.
+## Emailed sign-in links
+
+Onboarding emails link to `/user-sequence#<token>`. Tokens are single-use,
+expire after 48 hours, are stored only as hashes, and do not work for admin
+accounts. Run the `LoginLinkTokens` migration and deploy the backend and
+frontend together. Links in emails sent before this change no longer sign
+users in; they lead to the normal sign-in page.
