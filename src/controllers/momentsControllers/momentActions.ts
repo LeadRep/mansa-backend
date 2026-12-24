@@ -12,6 +12,7 @@ import { createDeal } from "../usersControllers/deals/createDeal";
 
 const MAX_SUBJECT = 300;
 const MAX_BODY = 5000;
+const MAX_OFFER = 1000;
 
 const publicMoment = (moment: Moment) => {
   const { user_id, organization_id, updatedAt, ...rest } = moment.get({ plain: true }) as any;
@@ -48,12 +49,13 @@ const readMessage = (body: any): { draft_subject: string; draft_body: string } |
 const INVALID_MESSAGE = `A subject (up to ${MAX_SUBJECT} characters) and message (up to ${MAX_BODY}) are required`;
 const ALREADY_HANDLED = "This move was already handled";
 
-export const draftMoment = withMoment("write the draft", async (moment, _request, response) => {
+export const draftMoment = withMoment("write the draft", async (moment, request, response) => {
   if (moment.status !== "new") {
     sendResponse(response, 409, ALREADY_HANDLED);
     return;
   }
-  if (!moment.draft_body) {
+  // A finished draft, which may hold the user's edits, is replaced only on request.
+  if (!moment.draft_body || request.body?.rewrite === true) {
     try {
       await createDraft(moment);
     } catch (error: any) {
@@ -179,14 +181,31 @@ export const restoreMoment = withMoment("restore the move", async (moment, _requ
 
 export const updateMomentSettings = async (request: Request, response: Response) => {
   try {
-    const weeklyEmail = request.body?.weekly_email;
-    if (typeof weeklyEmail !== "boolean") {
-      sendResponse(response, 400, "weekly_email must be a boolean");
+    const { weekly_email, offer } = request.body ?? {};
+    const changes: { weekly_email?: boolean; offer?: string | null } = {};
+    if (weekly_email !== undefined) {
+      if (typeof weekly_email !== "boolean") {
+        sendResponse(response, 400, "weekly_email must be a boolean");
+        return;
+      }
+      changes.weekly_email = weekly_email;
+    }
+    if (offer !== undefined) {
+      if (typeof offer !== "string" || offer.trim().length > MAX_OFFER) {
+        sendResponse(response, 400, `offer must be text of up to ${MAX_OFFER} characters`);
+        return;
+      }
+      changes.offer = offer.trim() || null;
+    }
+    if (!Object.keys(changes).length) {
+      sendResponse(response, 400, "weekly_email or offer is required");
       return;
     }
     const [setting] = await MomentSetting.findOrCreate({ where: { user_id: request.user!.id } });
-    await setting.update({ weekly_email: weeklyEmail });
-    sendResponse(response, 200, "Settings saved", { settings: { weekly_email: weeklyEmail } });
+    await setting.update(changes);
+    sendResponse(response, 200, "Settings saved", {
+      settings: { weekly_email: setting.weekly_email, offer: setting.offer ?? null },
+    });
   } catch (error) {
     logger.error(error, "Moments: saving settings failed");
     sendResponse(response, 500, "Failed to save settings");
