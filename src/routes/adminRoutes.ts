@@ -10,6 +10,7 @@ import {
   updateOrganizationFullenrichModule,
   updateOrganizationMomentsModule,
 } from "../controllers/adminControllers/users";
+import { listEnrichmentJobs } from "../controllers/adminControllers/enrichmentJobs";
 import { getMomentScanInfo, listMomentRuns, startMomentRun } from "../controllers/adminControllers/momentRuns";
 import { getGeneralLeads } from "../controllers/adminControllers/leads";
 import { generateLeadsAdmin } from "../controllers/adminControllers/generateLeads";
@@ -78,6 +79,9 @@ adminRoutes.get("/users/:id", getUserDetails);
 adminRoutes.put("/users/:id", updateUser);
 adminRoutes.put("/users/:userId/preferences", updateCustomerPref);
 adminRoutes.put("/organizations/:organizationId/moments-module", updateOrganizationMomentsModule);
+
+// FullEnrich lead enrichment
+adminRoutes.get("/enrichment/jobs", listEnrichmentJobs);
 
 // Moments scans
 adminRoutes.get("/moments/runs", listMomentRuns);

@@ -20,6 +20,10 @@ export interface FullenrichEnrichmentJobAttributes {
   release_requested_at: Date | null;
   release_request_id: string | null;
   release_lead_ids: string[];
+  /** When FullEnrich first and last notified us about this job. */
+  first_webhook_at: Date | null;
+  last_webhook_at: Date | null;
+  webhook_count: number;
   createdAt?: Date;
   updatedAt?: Date;
 }
@@ -38,6 +42,9 @@ export type FullenrichEnrichmentJobCreationAttributes = Optional<
   | "release_requested_at"
   | "release_request_id"
   | "release_lead_ids"
+  | "first_webhook_at"
+  | "last_webhook_at"
+  | "webhook_count"
 >;
 
 export class FullenrichEnrichmentJob extends Model<
@@ -72,6 +79,9 @@ FullenrichEnrichmentJob.init(
     release_requested_at: { type: DataTypes.DATE, allowNull: true, defaultValue: null },
     release_request_id: { type: DataTypes.UUID, allowNull: true, defaultValue: null },
     release_lead_ids: { type: DataTypes.ARRAY(DataTypes.STRING), allowNull: false, defaultValue: [] },
+    first_webhook_at: { type: DataTypes.DATE, allowNull: true, defaultValue: null },
+    last_webhook_at: { type: DataTypes.DATE, allowNull: true, defaultValue: null },
+    webhook_count: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
   },
   {
     sequelize: database,

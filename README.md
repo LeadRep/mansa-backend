@@ -84,9 +84,15 @@ webhook must receive the original request body and a valid FullEnrich signature.
 
 Lead generation, including after invitation acceptance, searches FullEnrich
 automatically, but new contact enrichment
-starts only after the user confirms the displayed cost. Standard lead cards
-and Company People request work email only: FullEnrich does not establish whether
-a mobile number is used for work. Admin search can optionally enrich emails and
+starts only after the user confirms the displayed cost. On the Leads page, users
+request the email, mobile or both for one, several or all leads. Each result is
+shown as soon as FullEnrich reports it, and a value already found or being
+searched is not requested again. Set `FULLENRICH_DISABLE_PHONE_ENRICHMENT=true`
+to offer email only. Admin > Enrichment jobs shows each job with the delay to the
+first and last FullEnrich notification; run the
+`20261225000000_add_webhook_timing_to_enrichment_jobs` migration before deploying.
+Company People requests work email only. FullEnrich does not
+establish whether a mobile number is used for work. Admin search can optionally enrich emails and
 mobile numbers after confirmation; exported mobiles are labeled unverified for
 work use. Standard search pricing is up to 0.25 credit per returned person or
 company; standard enrichment pricing is up to 1 credit per work email and 10 per

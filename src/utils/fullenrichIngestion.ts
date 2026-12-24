@@ -42,6 +42,15 @@ export const getFullenrichResultRecords = (payload: unknown): unknown[] | undefi
   return undefined;
 };
 
+const isFinalStatus = (status: string) =>
+  successfulJobStatuses.has(status) || failedJobStatuses.has(status);
+
+const webhookTiming = (job: FullenrichEnrichmentJob) => ({
+  first_webhook_at: job.first_webhook_at ?? new Date(),
+  last_webhook_at: new Date(),
+  webhook_count: (job.webhook_count ?? 0) + 1,
+});
+
 export const ingestFullenrichResult = async (
   jobId: string,
   payload: ResultPayload,
@@ -72,6 +81,14 @@ export const ingestFullenrichResult = async (
       ((successfulJobStatuses.has(currentStatus) || failedJobStatuses.has(currentStatus)) &&
         !successfulJobStatuses.has(incomingStatus) && !failedJobStatuses.has(incomingStatus))
     ) {
+      // Webhooks can arrive after we fetched the results ourselves. The final one saves
+      // its hash, so anything repeated after it does not change the times.
+      if (webhookPayloadHash && !job.webhook_payload_hash) {
+        await job.update({
+          ...webhookTiming(job),
+          ...(isFinalStatus(incomingStatus) ? { webhook_payload_hash: webhookPayloadHash } : {}),
+        }, { transaction });
+      }
       return job.release_request_id
         ? { id: job.release_request_id, userId: job.user_id, organizationId: job.organization_id }
         : null;
@@ -81,6 +98,8 @@ export const ingestFullenrichResult = async (
     const expectedLeadIds = new Set<string>(job.lead_ids || []);
     const processed = new Set<string>(job.processed_lead_ids || []);
     const resultLeadIds = new Set<string>();
+    // A notification about single contacts, sent before the whole job ends.
+    const partial = !isFinalStatus(incomingStatus);
 
     for (const record of records || []) {
       const recordData = asRecord(record);
@@ -125,7 +144,8 @@ export const ingestFullenrichResult = async (
         ...(typeof profile?.headline === "string" && profile.headline ? { headline: profile.headline } : {}),
         ...(typeof current?.title === "string" && current.title ? { title: current.title } : {}),
       }, { transaction });
-      processed.add(leadId);
+      // A job that stopped early also lists contacts it never searched.
+      if (!failedJobStatuses.has(incomingStatus) || email || phone) processed.add(leadId);
     }
 
     const completeResults =
@@ -140,10 +160,15 @@ export const ingestFullenrichResult = async (
     await job.update({
       ...(enrichmentId ? { enrichment_id: enrichmentId } : {}),
       status: incomingStatus,
-      cost_credits: typeof payload.cost?.credits === "number" ? payload.cost.credits : job.cost_credits,
-      result_payload: payload,
-      ...(webhookPayloadHash ? { webhook_payload_hash: webhookPayloadHash } : {}),
+      // The final result repeats every contact and has the total cost.
+      ...(partial ? {} : {
+        cost_credits: typeof payload.cost?.credits === "number" ? payload.cost.credits : job.cost_credits,
+        result_payload: payload,
+        ...(webhookPayloadHash ? { webhook_payload_hash: webhookPayloadHash } : {}),
+      }),
       processed_lead_ids: [...processed],
+      // Only webhooks have a hash; results we fetched ourselves are not timed.
+      ...(webhookPayloadHash ? webhookTiming(job) : {}),
       ...(completeResults ? { results_ingested_at: new Date() } : {}),
     }, { transaction });
 
@@ -215,7 +240,12 @@ export const startPendingFullenrichJob = async (job: FullenrichEnrichmentJob) =>
   }
 
   try {
-    const response = await fullenrichService.startBulkEnrichment({ ...payload, webhook_url: webhookUrl }, 0);
+    const response = await fullenrichService.startBulkEnrichment({
+      ...payload,
+      webhook_url: webhookUrl,
+      // Also notify after each contact, so results appear one by one.
+      webhook_events: { contact_finished: webhookUrl },
+    }, 0);
     const enrichmentId = response.data?.enrichment_id;
     if (typeof enrichmentId !== "string" || !enrichmentId) {
       throw new Error("FullEnrich did not return an enrichment ID.");

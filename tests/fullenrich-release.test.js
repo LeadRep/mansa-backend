@@ -9,158 +9,175 @@ const { CustomerPref } = require('../dist/models/CustomerPref');
 const { Leads } = require('../dist/models/Leads');
 const Job = require('../dist/models/FullenrichEnrichmentJob').default;
 const fullenrichModule = require('../dist/utils/fullenrichModule');
-const { fullenrichService } = require('../dist/utils/http/services/fullenrichService');
 const releaseUtils = require('../dist/utils/fullenrichRelease');
 const ingestion = require('../dist/utils/fullenrichIngestion');
-const { releaseFullenrichResults } = require('../dist/controllers/fullenrich/fullenrichController');
+const { getEnrichmentOptions, releaseFullenrichResults } = require('../dist/controllers/fullenrich/leadEnrichment');
 
-const transaction = { LOCK: { UPDATE: 'UPDATE' } };
-const request = (leadIds) => ({ user: { id: 'user-1' }, body: { leadIds } });
+const EMAIL = 'contact.work_emails';
+const PHONE = 'contact.phones';
+const transaction = { LOCK: { UPDATE: 'UPDATE', NO_KEY_UPDATE: 'NO KEY UPDATE' } };
 const response = () => ({
   status(code) { this.statusCode = code; return this; },
   json(body) { this.body = body; return this; },
 });
+const makeJob = (id, leadId, status, fields = [EMAIL], extra = {}) => ({
+  id, lead_ids: [leadId], status, release_request_id: null, release_lead_ids: [], processed_lead_ids: [],
+  request_payload: { data: [{
+    first_name: 'First', last_name: 'Last', domain: 'example.org',
+    custom: { lead_id: leadId, job_id: id }, enrich_fields: fields,
+  }] },
+  async update(values, options) {
+    assert.equal(options.transaction, transaction);
+    Object.assign(this, values);
+  },
+  ...extra,
+});
 
-function setup(t, { jobs = [], status = 'completed', complete = false, foreignJobs = [] } = {}) {
-  const updates = [];
-  const job = {
-    id: 'job-1',
-    lead_ids: ['managed'],
-    release_request_id: null,
-    update: async (values, options) => {
-      assert.equal(options.transaction, transaction);
-      updates.push(values);
-      Object.assign(job, values);
-    },
-  };
+function phoneSetting(t, value) {
+  const previous = process.env.FULLENRICH_DISABLE_PHONE_ENRICHMENT;
+  process.env.FULLENRICH_DISABLE_PHONE_ENRICHMENT = value;
+  t.after(() => {
+    if (previous === undefined) delete process.env.FULLENRICH_DISABLE_PHONE_ENRICHMENT;
+    else process.env.FULLENRICH_DISABLE_PHONE_ENRICHMENT = previous;
+  });
+}
+
+/** Jobs are listed newest first, as the query returns them. */
+function setup(t, { jobs = [], status = 'completed', foreignJobs = [], ready = [], leads = ['lead-1', 'lead-2', 'legacy'] } = {}) {
+  phoneSetting(t, 'false');
   t.mock.method(fullenrichModule, 'isFullenrichEnabledForUser', async () => true);
   t.mock.method(fullenrichModule, 'getUserFullenrichOrganization', async () => ({ organization_id: 'org-1' }));
   t.mock.method(Users, 'findByPk', async () => ({}));
   t.mock.method(CustomerPref, 'findOne', async () => ({ leadsGenerationStatus: status }));
   t.mock.method(Leads, 'findAll', async ({ attributes, where }) => {
     assert.equal(where.owner_id, 'user-1');
-    if (attributes) return [{ id: 'managed' }, { id: 'legacy' }];
-    assert.deepEqual(where.id[Op.in], ['managed']);
-    return [{ toJSON: () => ({ id: 'managed', email: 'found@example.org' }) }];
+    if (attributes) return leads.map((id) => ({ id }));
+    return where.id[Op.in].map((id) => ({ toJSON: () => ({ id, email: 'found@example.org' }) }));
   });
   t.mock.method(releaseUtils, 'getLatestFullenrichJobsForLeads', async (userId, orgId, ids) => {
-    assert.equal(userId, 'user-1');
-    assert.equal(orgId, 'org-1');
-    assert.deepEqual(ids, ['managed', 'legacy']);
-    return jobs.length ? [job] : [];
+    assert.deepEqual([userId, orgId], ['user-1', 'org-1']);
+    return jobs.filter((job) => job.lead_ids.some((id) => ids.includes(id)));
   });
+  t.mock.method(releaseUtils, 'completeFullenrichReleaseRequest', async () => ({ complete: false, leadIds: ready }));
   t.mock.method(database, 'transaction', async (callback) => callback(transaction));
+  t.mock.method(Job, 'findAll', async () => (foreignJobs.length ? [{ lead_ids: foreignJobs }] : []));
   const create = t.mock.method(Job, 'create', async (values) => ({ ...values }));
-  t.mock.method(fullenrichService, 'startBulkEnrichment', async () => {
-    throw new Error('release must not start provider enrichment');
-  });
-  t.mock.method(Job, 'findAll', async ({ where }) => {
-    if (where.lead_ids) {
-      assert.equal(where.user_id, 'user-1');
-      return foreignJobs.length ? [{ lead_ids: foreignJobs }] : [];
-    }
-    assert.deepEqual(where.id[Op.in], ['job-1']);
-    return [job];
-  });
-  t.mock.method(releaseUtils, 'completeFullenrichReleaseRequest', async () => ({
-    complete,
-    leadIds: complete ? ['managed'] : [],
-  }));
-  return { updates, job, create };
+  const start = t.mock.method(ingestion, 'startPendingFullenrichJob', async () => true);
+  const send = async (leadIds, fields) => {
+    const res = response();
+    await releaseFullenrichResults({ user: { id: 'user-1' }, body: { leadIds, ...(fields ? { fields } : {}) } }, res);
+    return res;
+  };
+  const sent = () => (create.mock.calls[0]?.arguments[0].request_payload.data || [])
+    .map((contact) => [contact.custom.lead_id, contact.enrich_fields]);
+  return { create, start, send, sent };
 }
 
-test('confirmed release starts only previously unstarted contact jobs', async (t) => {
-  const { job, create } = setup(t, { jobs: ['managed'] });
-  job.status = 'NOT_STARTED';
-  job.request_payload = { data: [{
-    first_name: 'First', last_name: 'Last', domain: 'example.org',
-    custom: { lead_id: 'managed', job_id: job.id },
-    enrich_fields: ['contact.work_emails'],
-  }] };
-  const start = t.mock.method(ingestion, 'startPendingFullenrichJob', async () => true);
-  const res = response();
-  await releaseFullenrichResults(request(['managed', 'legacy']), res);
+test('only the chosen leads are searched, in one bulk request, for email by default', async (t) => {
+  const jobs = [makeJob('j1', 'lead-1', 'NOT_STARTED'), makeJob('j2', 'lead-2', 'NOT_STARTED'), makeJob('j3', 'lead-3', 'NOT_STARTED')];
+  const { create, start, send, sent } = setup(t, { jobs, leads: ['lead-1', 'lead-2', 'lead-3'] });
+  const res = await send(['lead-1', 'lead-2']);
   assert.equal(res.statusCode, 200);
-  assert.equal(job.status, 'SUPERSEDED');
-  assert.equal(create.mock.calls.length, 1);
-  assert.equal(start.mock.calls.length, 1);
+  assert.equal(create.mock.callCount(), 1);
+  assert.equal(start.mock.callCount(), 1);
   const batch = start.mock.calls[0].arguments[0];
   assert.equal(batch.status, 'PENDING_START');
-  assert.equal(batch.request_payload.data[0].custom.job_id, batch.id);
-  assert.deepEqual(batch.release_lead_ids, ['managed']);
+  assert.deepEqual(sent(), [['lead-1', [EMAIL]], ['lead-2', [EMAIL]]]);
+  assert.ok(batch.request_payload.data.every((contact) => contact.custom.job_id === batch.id));
+  assert.deepEqual(batch.release_lead_ids, ['lead-1', 'lead-2']);
+  assert.deepEqual(jobs.map((job) => job.status), ['SUPERSEDED', 'SUPERSEDED', 'NOT_STARTED']);
+  assert.deepEqual(res.body.data.pendingLeadIds, ['lead-1', 'lead-2']);
 });
 
-test('confirmed release combines multiple prepared leads into one bulk request', async (t) => {
-  const { job, create } = setup(t, { jobs: ['managed'] });
-  const makeDraft = (id, leadId) => ({
-    id, lead_ids: [leadId], status: 'NOT_STARTED', release_request_id: null,
-    request_payload: { data: [{
-      first_name: 'First', last_name: 'Last', domain: 'example.org',
-      custom: { lead_id: leadId, job_id: id }, enrich_fields: ['contact.work_emails'],
-    }] },
-    async update(values) { Object.assign(this, values); },
-  });
-  Object.assign(job, makeDraft('job-1', 'managed'));
-  const second = makeDraft('job-2', 'managed-2');
-  Leads.findAll.mock.mockImplementation(async () => [{ id: 'managed' }, { id: 'managed-2' }]);
-  releaseUtils.getLatestFullenrichJobsForLeads.mock.mockImplementation(async () => [job, second]);
-  Job.findAll.mock.mockImplementation(async () => [job, second]);
-  const start = t.mock.method(ingestion, 'startPendingFullenrichJob', async () => true);
-  const res = response();
-  await releaseFullenrichResults(request(['managed', 'managed-2']), res);
-  assert.equal(res.statusCode, 200);
-  assert.equal(create.mock.calls.length, 1);
-  assert.equal(start.mock.calls.length, 1);
-  assert.deepEqual(start.mock.calls[0].arguments[0].lead_ids, ['managed', 'managed-2']);
-  assert.equal(start.mock.calls[0].arguments[0].request_payload.data.length, 2);
-});
-
-test('jobless current leads do not require a release or create enrichment jobs', async (t) => {
-  const { updates } = setup(t);
-  const res = response();
-  await releaseFullenrichResults(request(['managed', 'legacy']), res);
-  assert.equal(res.statusCode, 200);
-  assert.equal(res.body.data.complete, true);
-  assert.deepEqual(res.body.data.pendingLeadIds, []);
-  assert.deepEqual(res.body.data.revealedLeadIds, []);
-  assert.equal(updates.length, 0);
-});
-
-for (const complete of [false, true]) {
-  test(`mixed leads release only job-backed leads when ${complete ? 'complete' : 'pending'}`, async (t) => {
-    const { updates } = setup(t, { jobs: ['managed'], complete });
-    const res = response();
-    await releaseFullenrichResults(request(['managed', 'legacy']), res);
-    assert.equal(res.statusCode, 200);
-    assert.equal(res.body.data.complete, complete);
-    assert.deepEqual(updates[0].release_lead_ids, ['managed']);
-    assert.deepEqual(res.body.data.pendingLeadIds, complete ? [] : ['managed']);
-    assert.deepEqual(res.body.data.revealedLeadIds, complete ? ['managed'] : []);
-    assert.deepEqual(res.body.data.leads, complete ? [{ id: 'managed', email: 'found@example.org' }] : []);
+for (const [fields, expected] of [[['phone'], [PHONE]], [['phone', 'email'], [EMAIL, PHONE]]]) {
+  test(`${fields.join(' and ')} can be requested`, async (t) => {
+    const { send, sent } = setup(t, { jobs: [makeJob('j1', 'lead-1', 'NOT_STARTED')] });
+    assert.equal((await send(['lead-1'], fields)).statusCode, 200);
+    assert.deepEqual(sent(), [['lead-1', expected]]);
   });
 }
 
-test('new jobless leads are not skipped while generation is still starting jobs', async (t) => {
-  const { updates } = setup(t, { jobs: ['managed'], status: 'ongoing' });
-  const res = response();
-  await releaseFullenrichResults(request(['managed', 'legacy']), res);
-  assert.equal(res.statusCode, 409);
-  assert.equal(updates.length, 0);
+test('a value already searched or being searched is never paid for twice', async (t) => {
+  const draft = makeJob('d', 'lead-1', 'SUPERSEDED');
+  const done = makeJob('e', 'lead-1', 'FINISHED', [EMAIL], { results_ingested_at: new Date(), release_request_id: 'r0', release_lead_ids: ['lead-1'] });
+  const { send, sent, create } = setup(t, { jobs: [done, draft], ready: ['lead-1'] });
+  let res = await send(['lead-1'], ['email', 'phone']);
+  assert.deepEqual(sent(), [['lead-1', [PHONE]]]);
+  assert.deepEqual(res.body.data.revealedLeadIds, ['lead-1']);
+  assert.equal(done.release_request_id, 'r0');
+
+  create.mock.resetCalls();
+  done.status = 'IN_PROGRESS';
+  done.results_ingested_at = null;
+  res = await send(['lead-1'], ['email']);
+  assert.equal(create.mock.callCount(), 0);
+  assert.deepEqual([res.body.data.complete, res.body.data.pendingLeadIds], [false, ['lead-1']]);
+
+  // Its own result arrived although the job is still running.
+  done.processed_lead_ids = ['lead-1'];
+  res = await send(['lead-1'], ['email']);
+  assert.equal(create.mock.callCount(), 0);
+  assert.equal(res.body.data.complete, true);
 });
 
-test('release still rejects anything other than the complete owned lead list', async (t) => {
-  const { updates } = setup(t, { jobs: ['managed'] });
-  const res = response();
-  await releaseFullenrichResults(request(['managed', 'not-owned']), res);
-  assert.equal(res.statusCode, 400);
-  assert.equal(updates.length, 0);
+test('a failed search can be tried again, but not one FullEnrich may have accepted', async (t) => {
+  const jobs = [makeJob('j1', 'lead-1', 'CREDITS_INSUFFICIENT'), makeJob('j2', 'lead-2', 'UNKNOWN')];
+  const { send, sent } = setup(t, { jobs });
+  const res = await send(['lead-1', 'lead-2']);
+  assert.deepEqual(sent(), [['lead-1', [EMAIL]]]);
+  assert.deepEqual(res.body.data.skippedLeadIds, ['lead-2']);
 });
 
-test('jobs from another organization are not mistaken for jobless leads', async (t) => {
-  const { updates } = setup(t, { jobs: ['managed'], foreignJobs: ['legacy'] });
-  const res = response();
-  await releaseFullenrichResults(request(['managed', 'legacy']), res);
-  assert.equal(res.statusCode, 409);
-  assert.match(res.body.message, /another organization/);
-  assert.equal(updates.length, 0);
+test('a lead without enough information is skipped and does not block the others', async (t) => {
+  const bad = makeJob('j1', 'lead-1', 'NOT_STARTED');
+  bad.request_payload.data[0] = { first_name: 'Only', custom: { lead_id: 'lead-1' }, enrich_fields: [EMAIL] };
+  const { send, sent } = setup(t, { jobs: [bad, makeJob('j2', 'lead-2', 'NOT_STARTED')] });
+  const res = await send(['lead-1', 'lead-2']);
+  assert.equal(bad.status, 'FAILED');
+  assert.deepEqual(sent(), [['lead-2', [EMAIL]]]);
+  assert.deepEqual(res.body.data.skippedLeadIds, ['lead-1']);
+});
+
+test('results fetched earlier are shown on request without a new search', async (t) => {
+  const early = makeJob('j1', 'lead-1', 'FINISHED', [EMAIL], { results_ingested_at: new Date() });
+  const { create, send } = setup(t, { jobs: [early], ready: ['lead-1'] });
+  const res = await send(['lead-1']);
+  assert.equal(create.mock.callCount(), 0);
+  assert.deepEqual(early.release_lead_ids, ['lead-1']);
+  assert.deepEqual(res.body.data.leads, [{ id: 'lead-1', email: 'found@example.org' }]);
+});
+
+test('leads without jobs need no request', async (t) => {
+  const { create, send } = setup(t);
+  const res = await send(['legacy']);
+  assert.deepEqual([res.statusCode, res.body.data.complete, res.body.data.pendingLeadIds], [200, true, []]);
+  assert.equal(create.mock.callCount(), 0);
+});
+
+test('requests are refused for other leads, bad fields, foreign jobs and during generation', async (t) => {
+  const jobs = [makeJob('j1', 'lead-1', 'NOT_STARTED')];
+  const { create, send } = setup(t, { jobs, foreignJobs: ['legacy'] });
+  assert.equal((await send(['lead-1', 'not-owned'])).statusCode, 400);
+  for (const fields of [[], ['fax'], ['toString'], 'email']) assert.equal((await send(['lead-1'], fields)).statusCode, 400);
+  const foreign = await send(['lead-1', 'legacy']);
+  assert.equal(foreign.statusCode, 409);
+  assert.match(foreign.body.message, /another organization/);
+  Job.findAll.mock.mockImplementation(async () => []);
+  CustomerPref.findOne.mock.mockImplementation(async () => ({ leadsGenerationStatus: 'ongoing' }));
+  assert.equal((await send(['lead-1', 'legacy'])).statusCode, 409);
+  assert.equal(create.mock.callCount(), 0);
+});
+
+test('phone search follows its switch', async (t) => {
+  const { create, send } = setup(t, { jobs: [makeJob('j1', 'lead-1', 'NOT_STARTED')] });
+  const options = async () => {
+    const res = response();
+    await getEnrichmentOptions({ user: { id: 'user-1' } }, res);
+    return res.body.data;
+  };
+  assert.deepEqual(await options(), { fields: ['email', 'phone'], credits: { email: 1, phone: 10 } });
+  phoneSetting(t, 'true');
+  assert.deepEqual((await options()).fields, ['email']);
+  assert.equal((await send(['lead-1'], ['phone'])).statusCode, 400);
+  assert.equal(create.mock.callCount(), 0);
 });
