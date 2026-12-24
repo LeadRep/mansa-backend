@@ -70,7 +70,7 @@ function makeJob() {
   };
 }
 
-test('release waits for complete terminal results, then reveals all leads', async (t) => {
+test('a job completes only with every result, but known leads are shown before', async (t) => {
   const job = makeJob();
   const { contacts, releases } = setup(t, job);
 
@@ -79,7 +79,7 @@ test('release waits for complete terminal results, then reveals all leads', asyn
     data: [record('lead-1', 'first@example.org')],
   });
   assert.equal(job.results_ingested_at, null);
-  assert.equal(releases.length, 0);
+  assert.deepEqual(releases.splice(0).map((item) => item.lead_id), ['lead-1']);
 
   await ingestFullenrichResult(job.id, {
     status: 'FINISHED',
@@ -130,7 +130,7 @@ test('failed jobs can release, but successful jobs require ingestion', async (t)
   assert.equal(releases.length, 2);
 });
 
-test('one uningested job blocks release of the entire group', async (t) => {
+test('one uningested job keeps the group open without hiding the others', async (t) => {
   const first = makeJob();
   first.status = 'FINISHED';
   first.results_ingested_at = new Date();
@@ -142,7 +142,7 @@ test('one uningested job blocks release of the entire group', async (t) => {
   Job.findAll.mock.mockImplementation(async () => [first, second]);
 
   assert.equal((await completeFullenrichReleaseRequest('release-1', 'user-1', 'org-1')).complete, false);
-  assert.equal(releases.length, 0);
+  assert.deepEqual(releases.splice(0).map((item) => item.lead_id), ['lead-1']);
   second.results_ingested_at = new Date();
   assert.equal((await completeFullenrichReleaseRequest('release-1', 'user-1', 'org-1')).complete, true);
   assert.deepEqual(releases.map((item) => item.lead_id), ['lead-1', 'lead-2']);
@@ -285,4 +285,39 @@ test('both job endpoints wait for ingestion before reporting missing fields as n
       ]);
     }
   }
+});
+
+test('each contact is shown when it is ready, and the final result keeps the total cost', async (t) => {
+  const job = makeJob();
+  const { contacts, releases } = setup(t, job);
+  await ingestFullenrichResult(job.id, { status: 'IN_PROGRESS', cost: { credits: 1 }, data: [record('lead-2', 'second@example.org')] }, 'hash');
+  assert.equal(contacts.get('lead-2').email, 'second@example.org');
+  assert.deepEqual(releases.splice(0).map((item) => item.lead_id), ['lead-2']);
+  assert.deepEqual([job.status, job.processed_lead_ids, job.cost_credits, job.result_payload, job.webhook_payload_hash],
+    ['IN_PROGRESS', ['lead-2'], undefined, undefined, undefined]);
+  const first = job.first_webhook_at;
+  assert.ok(first instanceof Date);
+  await ingestFullenrichResult(job.id, { status: 'FINISHED', cost: { credits: 2 }, data: [record('lead-1', 'a@example.org'), record('lead-2', 'second@example.org')] });
+  assert.equal(job.cost_credits, 2);
+  // Fetched by us, so it is not counted as a notification.
+  assert.deepEqual([job.first_webhook_at, job.webhook_count], [first, 1]);
+  assert.ok(job.results_ingested_at);
+});
+
+test('a job that ran out of credits does not report unsearched contacts as not found', async (t) => {
+  const job = makeJob();
+  setup(t, job);
+  await ingestFullenrichResult(job.id, { status: 'CREDITS_INSUFFICIENT', data: [record('lead-1', 'a@example.org'), record('lead-2')] });
+  assert.deepEqual(job.processed_lead_ids, ['lead-1']);
+});
+
+test('webhooks that arrive after our own check are timed until the final one', async (t) => {
+  const job = { ...makeJob(), status: 'FINISHED', results_ingested_at: new Date(), webhook_payload_hash: null };
+  const { contacts } = setup(t, job);
+  await ingestFullenrichResult(job.id, { status: 'IN_PROGRESS', data: [record('lead-1', 'late@example.org')] }, 'h1');
+  await ingestFullenrichResult(job.id, { status: 'FINISHED', data: [] }, 'h2');
+  assert.deepEqual([job.webhook_count, job.webhook_payload_hash, contacts.get('lead-1').email], [2, 'h2', undefined]);
+  const last = job.last_webhook_at;
+  await ingestFullenrichResult(job.id, { status: 'FINISHED', data: [] }, 'h3');
+  assert.deepEqual([job.webhook_count, job.last_webhook_at, job.webhook_payload_hash], [2, last, 'h2']);
 });

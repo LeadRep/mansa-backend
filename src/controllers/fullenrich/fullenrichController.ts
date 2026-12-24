@@ -6,23 +6,16 @@ import logger from "../../logger";
 import { isFullenrichEnabledForUser, getUserFullenrichOrganization } from "../../utils/fullenrichModule";
 import { fullenrichService } from "../../utils/http/services/fullenrichService";
 import FullenrichEnrichmentJob from "../../models/FullenrichEnrichmentJob";
-import Users from "../../models/Users";
-import { CustomerPref, LeadsGenerationStatus } from "../../models/CustomerPref";
 import FullenrichApiTrace from "../../models/FullenrichApiTrace";
 import { traceFullenrichCall } from "../../utils/fullEnrichTrace";
-import { database } from "../../configs/database/database";
-import { LeadStatus, Leads } from "../../models/Leads";
+import { Leads } from "../../models/Leads";
 import { CANONICAL_INDUSTRIES } from "../../utils/fullenrichEnums";
 import { CANONICAL_INDUSTRIES as FULLENRICH_INDUSTRIES } from "../../utils/fullenrichIndustries";
 import { FULLENRICH_COMPANY_TYPES, FULLENRICH_FUNCTIONS } from "../../utils/fullenrichFilterValues";
-import {
-  getFullenrichManagedLeadIdSet,
-  getRevealedLeadIdSet,
-} from "../../utils/revealedLeadContacts";
+import { getRevealedLeadIdSet } from "../../utils/revealedLeadContacts";
 import {
   completeFullenrichReleaseRequest,
   failedJobStatuses,
-  getLatestFullenrichJobsForLeads,
   successfulJobStatuses,
 } from "../../utils/fullenrichRelease";
 import { isFullenrichPhoneEnrichmentDisabled } from "../../utils/fullenrichConfig";
@@ -30,8 +23,6 @@ import {
   getFullenrichResultRecords,
   ingestFullenrichResult,
   refreshPendingFullenrichJob,
-  startPendingFullenrichJob,
-  isValidFullenrichContact,
 } from "../../utils/fullenrichIngestion";
 
 type FullenrichContactField = "email" | "phone";
@@ -112,10 +103,13 @@ const getRequestedLeadFields = (
 const getFieldState = (
   status: string,
   value: string | null | undefined,
-  resultsIngested: boolean
+  resultsIngested: boolean,
+  processed: boolean
 ): string => {
   if (!isMissingContactValue(value)) return "Found";
   if (status === "NOT_STARTED" || status === "SUPERSEDED") return "Not searched";
+  // Results arrive lead by lead, before the whole job ends.
+  if (processed) return "Not found";
   if (failedJobStatuses.has(status)) return "Failed";
   if (successfulJobStatuses.has(status) && resultsIngested) return "Not found";
   return "Searching";
@@ -161,7 +155,7 @@ export const getFullenrichFilterValues = async (_request: Request, response: Res
     companyTypes: FULLENRICH_COMPANY_TYPES,
   });
 
-const requireFullenrich = async (request: Request, response: Response) => {
+export const requireFullenrich = async (request: Request, response: Response) => {
   const userId = request.user?.id;
   if (!userId) return { ok: false as const, status: 401, message: "Unauthorized" };
 
@@ -273,207 +267,6 @@ export const startFullenrichBulkEnrichment = async (request: Request, response: 
   }
 };
 
-export const releaseFullenrichResults = async (request: Request, response: Response) => {
-  const gate = await requireFullenrich(request, response);
-  if (!gate.ok) return sendResponse(response, gate.status, gate.message);
-
-  const rawLeadIds: unknown = request.body?.leadIds;
-  if (
-    !Array.isArray(rawLeadIds) ||
-    rawLeadIds.length === 0 ||
-    rawLeadIds.length > 100 ||
-    rawLeadIds.some((leadId) => typeof leadId !== "string")
-  ) {
-    return sendResponse(response, 400, "leadIds must contain between 1 and 100 lead IDs");
-  }
-
-  const leadIds = [...new Set(rawLeadIds as string[])];
-
-  try {
-    const [user, customerPref] = await Promise.all([
-      Users.findByPk(gate.userId, { attributes: ["subscriptionName"] }),
-      CustomerPref.findOne({ where: { userId: gate.userId } }),
-    ]);
-    const maxLeads =
-      user?.subscriptionName || customerPref?.subscriptionName ? 20 : 10;
-    const currentLeads = await Leads.findAll({
-      attributes: ["id"],
-      where: { owner_id: gate.userId, status: LeadStatus.NEW },
-      order: [["createdAt", "DESC"]],
-      limit: maxLeads,
-    });
-    const currentLeadIds = currentLeads.map((lead) => lead.id);
-    if (
-      leadIds.length !== currentLeadIds.length ||
-      currentLeadIds.some((leadId) => !leadIds.includes(leadId))
-    ) {
-      return sendResponse(response, 400, "Enrichment can only be requested for all current leads");
-    }
-
-    const jobs = await getLatestFullenrichJobsForLeads(
-      gate.userId,
-      gate.organization.organization_id,
-      leadIds
-    );
-    const latestJobByLead = new Map<string, FullenrichEnrichmentJob>();
-    jobs.forEach((job) => {
-      (job.lead_ids || []).forEach((leadId: string) => {
-        if (leadIds.includes(leadId) && !latestJobByLead.has(leadId)) {
-          latestJobByLead.set(leadId, job);
-        }
-      });
-    });
-
-    const managedLeadIds = leadIds.filter((leadId) => latestJobByLead.has(leadId));
-    if (managedLeadIds.length < leadIds.length) {
-      const missingLeadIds = leadIds.filter((leadId) => !latestJobByLead.has(leadId));
-      const otherManagedLeadIds = await getFullenrichManagedLeadIdSet(gate.userId, missingLeadIds);
-      if (otherManagedLeadIds.size > 0) {
-        return sendResponse(response, 409, "Some leads have enrichment jobs in another organization.");
-      }
-      const currentPref = await CustomerPref.findOne({ where: { userId: gate.userId } });
-      if (currentPref?.leadsGenerationStatus === LeadsGenerationStatus.ONGOING) {
-        return sendResponse(response, 409, "Lead generation is still in progress. Please try again shortly.");
-      }
-    }
-
-    if (managedLeadIds.length === 0) {
-      return sendResponse(response, 200, "No enrichment results to release", {
-        releaseRequestId: null,
-        complete: true,
-        revealedLeadIds: [],
-        pendingLeadIds: [],
-        leads: [],
-      });
-    }
-
-    const selectedJobs = [...new Set(latestJobByLead.values())];
-    const releaseRequestId = crypto.randomUUID();
-    const leadIdsByJob = new Map<string, string[]>();
-    managedLeadIds.forEach((leadId) => {
-      const job = latestJobByLead.get(leadId);
-      if (!job) return;
-      leadIdsByJob.set(job.id, [...(leadIdsByJob.get(job.id) || []), leadId]);
-    });
-
-    let releaseResult = { complete: false, leadIds: [] as string[] };
-    const jobsToStart: FullenrichEnrichmentJob[] = [];
-    await database.transaction(async (transaction) => {
-      const lockedJobs = await FullenrichEnrichmentJob.findAll({
-        where: { id: { [Op.in]: selectedJobs.map((job) => job.id) } },
-        transaction,
-        lock: transaction.LOCK.UPDATE,
-      });
-
-      const activeRequestIds = [
-        ...new Set(
-          lockedJobs
-            .filter((job) => job.release_request_id)
-            .map((job) => job.release_request_id as string)
-        ),
-      ];
-      for (const activeRequestId of activeRequestIds) {
-        const completed = await completeFullenrichReleaseRequest(
-          activeRequestId,
-          gate.userId,
-          gate.organization.organization_id,
-          transaction
-        );
-        if (!completed.complete) {
-          throw new Error("An enrichment release request is already in progress.");
-        }
-      }
-
-      const prepared: Array<{ job: FullenrichEnrichmentJob; contact: Record<string, unknown>; leadId: string }> = [];
-      for (const job of lockedJobs) {
-        const selectedLeadIds = leadIdsByJob.get(job.id) || [];
-        if (job.status !== "NOT_STARTED") {
-          await job.update({
-            release_requested_at: new Date(),
-            release_request_id: releaseRequestId,
-            release_lead_ids: selectedLeadIds,
-          }, { transaction });
-          continue;
-        }
-        const data = job.request_payload?.data;
-        const contact: unknown = Array.isArray(data) && data.length === 1 ? data[0] : undefined;
-        const custom = isValidFullenrichContact(contact) &&
-          typeof contact.custom === "object" && contact.custom !== null && !Array.isArray(contact.custom)
-          ? contact.custom as Record<string, unknown> : undefined;
-        if (selectedLeadIds.length !== 1 || !isValidFullenrichContact(contact) || custom?.lead_id !== selectedLeadIds[0]) {
-          await job.update({
-            status: "FAILED",
-            error_message: "This lead does not have enough information for enrichment.",
-            release_requested_at: new Date(),
-            release_request_id: releaseRequestId,
-            release_lead_ids: selectedLeadIds,
-          }, { transaction });
-          continue;
-        }
-        prepared.push({ job, contact, leadId: selectedLeadIds[0] });
-      }
-
-      if (prepared.length) {
-        const jobId = crypto.randomUUID();
-        const name = `Lead generation enrichment ${gate.userId} [job:${jobId}]`;
-        const data = prepared.map(({ contact }) => ({
-          ...contact,
-          custom: { ...(contact.custom as Record<string, unknown>), job_id: jobId },
-        }));
-        const batch = await FullenrichEnrichmentJob.create({
-          id: jobId,
-          user_id: gate.userId,
-          organization_id: gate.organization.organization_id,
-          lead_ids: prepared.map(({ leadId }) => leadId),
-          enrichment_id: `starting-${crypto.randomUUID()}`,
-          name,
-          status: "PENDING_START",
-          request_payload: { name, data },
-          release_requested_at: new Date(),
-          release_request_id: releaseRequestId,
-          release_lead_ids: prepared.map(({ leadId }) => leadId),
-        }, { transaction });
-        await Promise.all(prepared.map(({ job }) => job.update({ status: "SUPERSEDED" }, { transaction })));
-        jobsToStart.push(batch);
-      }
-
-      releaseResult = await completeFullenrichReleaseRequest(
-        releaseRequestId,
-        gate.userId,
-        gate.organization.organization_id,
-        transaction
-      );
-    });
-
-    await Promise.all(jobsToStart.map((job) => startPendingFullenrichJob(job)));
-
-    const revealedLeads = releaseResult.complete
-      ? await Leads.findAll({
-          where: {
-            id: { [Op.in]: releaseResult.leadIds },
-            owner_id: gate.userId,
-          },
-        })
-      : [];
-
-    return sendResponse(response, 200, "Enrichment release request saved", {
-      releaseRequestId,
-      complete: releaseResult.complete,
-      revealedLeadIds: releaseResult.leadIds,
-      pendingLeadIds: releaseResult.complete ? [] : managedLeadIds,
-      leads: revealedLeads.map((lead) => lead.toJSON()),
-    });
-  } catch (error) {
-    const message =
-      error instanceof Error ? error.message : "Failed to request enrichment results";
-    if (message === "An enrichment release request is already in progress.") {
-      return sendResponse(response, 409, message);
-    }
-    logger.error({ err: error, userId: gate.userId }, "Failed to request enrichment results");
-    return sendResponse(response, 500, "Failed to request enrichment results");
-  }
-};
-
 export const getFullenrichEnrichment = async (request: Request, response: Response) => {
   const gate = await requireFullenrich(request, response);
   if (!gate.ok) return sendResponse(response, gate.status, gate.message);
@@ -552,7 +345,7 @@ export const getFullenrichJob = async (request: Request, response: Response) => 
           [
             ...fields.map((field) => [
               field,
-              getFieldState(status, leadsById.get(leadId)?.[field], Boolean(job.results_ingested_at)),
+              getFieldState(status, leadsById.get(leadId)?.[field], Boolean(job.results_ingested_at), (job.processed_lead_ids || []).includes(leadId)),
             ]),
             ...notRequestedFields.map((field) => [field, "Not searched"]),
           ]
@@ -695,7 +488,7 @@ export const getFullenrichJobsForLeads = async (request: Request, response: Resp
             [
               ...fields.map((field) => [
                 field,
-                getFieldState(status, leadsById.get(leadId)?.[field], Boolean(job.results_ingested_at)),
+                getFieldState(status, leadsById.get(leadId)?.[field], Boolean(job.results_ingested_at), (job.processed_lead_ids || []).includes(leadId)),
               ]),
               ...notRequestedFields.map((field) => [field, "Not searched"]),
             ]
@@ -722,15 +515,13 @@ export const getFullenrichJobsForLeads = async (request: Request, response: Resp
         release_request_id: job.release_request_id,
         release_lead_ids: job.release_lead_ids,
         release_completed: releaseCompleted,
-        released_leads: releaseCompleted
-          ? leadRecords
-              .filter((lead) => (job.release_lead_ids || []).includes(lead.id))
-              .map((lead) => ({
-                id: lead.id,
-                email: lead.email,
-                phone: lead.phone,
-              }))
-          : [],
+        released_leads: leadRecords
+          .filter((lead) => (job.release_lead_ids || []).includes(lead.id) && revealedLeadIds.has(lead.id))
+          .map((lead) => ({
+            id: lead.id,
+            email: lead.email,
+            phone: lead.phone,
+          })),
       };
     });
 
