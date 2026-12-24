@@ -18,7 +18,7 @@ const main = async () => {
   if (!Number.isInteger(maxPeople) || maxPeople < 1 || maxPeople > 100) {
     throw new Error("--maxPeople must be a whole number from 1 to 100");
   }
-  const outcome = await scanMomentsForUser(userId, maxPeople);
+  const outcome = await scanMomentsForUser(userId, maxPeople, { trigger: "script" });
   logger.info(outcome, "Moments scan result");
   if (outcome.status === "failed") process.exitCode = 1;
 };

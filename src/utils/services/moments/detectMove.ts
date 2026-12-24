@@ -1,4 +1,5 @@
 import type { MomentAttributes } from "../../../models/Moment";
+import { toDomain } from "./firms";
 
 export type DetectedMove = Omit<
   MomentAttributes,
@@ -63,7 +64,7 @@ export const detectMove = (
     type: sameCompany ? "new_role" : "new_company",
     title,
     company_name: companyName,
-    company_domain: text(current.company?.domain),
+    company_domain: toDomain(text(current.company?.domain) ?? ""),
     previous_title: text(previous?.job.title),
     previous_company_name: text(previous?.job.company?.name),
     started_on: new Date(startedAt).toISOString().slice(0, 10),

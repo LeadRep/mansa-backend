@@ -4,8 +4,8 @@ import logger from "../../logger";
 import { Leads } from "../../models/Leads";
 import Moment from "../../models/Moment";
 import MomentRun from "../../models/MomentRun";
-import MomentSetting from "../../models/MomentSetting";
 import sendResponse from "../../utils/http/sendResponse";
+import { getMomentView, wantedMoves, watchedFirst } from "../../utils/services/moments/view";
 
 const MAX_MOMENTS = 100;
 
@@ -16,12 +16,18 @@ export const getMoments = async (request: Request, response: Response) => {
       sendResponse(response, 401, "Unauthorized");
       return;
     }
-    const [moments, lastScan, setting] = await Promise.all([
+    const view = await getMomentView(userId);
+    const wanted = wantedMoves(view);
+    const [moments, lastScan] = await Promise.all([
       Moment.findAll({
-        where: { user_id: userId },
+        // Unwanted moves leave the review list, but moves the user already handled stay.
+        where: {
+          user_id: userId,
+          ...(wanted.length ? { [Op.or]: [{ status: { [Op.ne]: "new" } }, { [Op.and]: wanted }] } : {}),
+        } as any,
         attributes: { exclude: ["user_id", "organization_id", "updatedAt"] },
         // Moves still to review come first, so handled ones cannot push them past the limit.
-        order: [[literal(`CASE WHEN "status" = 'new' THEN 0 ELSE 1 END`), "ASC"], ["started_on", "DESC"], ["createdAt", "DESC"]],
+        order: [[literal(`CASE WHEN "status" = 'new' THEN 0 ELSE 1 END`), "ASC"], ...(watchedFirst(view) as any[])],
         limit: MAX_MOMENTS,
       }),
       MomentRun.findOne({
@@ -29,7 +35,6 @@ export const getMoments = async (request: Request, response: Response) => {
         attributes: ["finished_at", "people_checked", "moments_found"],
         order: [["started_at", "DESC"]],
       }),
-      MomentSetting.findByPk(userId, { attributes: ["weekly_email", "offer"] }),
     ]);
     const leads = moments.length
       ? await Leads.findAll({
@@ -42,10 +47,17 @@ export const getMoments = async (request: Request, response: Response) => {
     sendResponse(response, 200, "Moments retrieved successfully", {
       moments: moments.map((moment) => ({
         ...moment.get({ plain: true }),
+        watched: Boolean(moment.company_domain && view.watch.includes(moment.company_domain)),
         already_in_leads: leadIds.has(moment.person_id),
       })),
       lastScan,
-      settings: { weekly_email: setting?.weekly_email ?? true, offer: setting?.offer ?? null },
+      settings: {
+        weekly_email: view.weekly_email,
+        offer: view.offer,
+        window_days: view.window_days,
+        move_types: view.move_types,
+        has_firms: view.watch.length + view.hide.length > 0,
+      },
     });
   } catch (error) {
     logger.error(error, "Error retrieving moments");
