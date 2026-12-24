@@ -191,7 +191,7 @@ export const normalizeIntroMail = (
   };
 };
 
-const getPreferredLanguage = (customer: any): string => {
+export const getPreferredLanguage = (customer: any): string => {
   const appSettings = customer?.appSettings;
   if (!appSettings || typeof appSettings !== 'object') {
     return 'en'; // default to English
@@ -201,7 +201,7 @@ const getPreferredLanguage = (customer: any): string => {
   return preferredLanguage || 'en'; // default to English if not specified
 };
 
-const getLanguageInstructions = (languageCode: string): string => {
+export const getLanguageInstructions = (languageCode: string): string => {
   const languageMap: Record<string, string> = {
     'en': 'Generate the email in English.',
     'fr': 'Generate the email in French (Français).',

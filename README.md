@@ -140,10 +140,18 @@ the last 90 days, and lists them on the Moments page with old and new role,
 start date and source. It reads the profile only and never changes leads,
 search state or refresh allowances.
 
+Each move has an AI-drafted message to edit, approve or skip. **Approving sends
+nothing**: it saves the text and adds the person to the pipeline, and the user
+sends the message from their own mailbox. The five newest moves are drafted
+after each weekly scan, and others when opened.
+
+Users with new moves get an email on Mondays at 08:00 Berlin time. They can turn
+it off on the Moments page. It needs `APP_DOMAIN` for the link.
+
 It is **off by default per organization**. An admin turns it on under Admin >
 Users > user details. While off, the menu item is hidden, the API returns 403
-and no scans run. Run the `20261224120000_create_moments` migration before
-deploying this code.
+and no scans run. Run the `20261224120000_create_moments` and
+`20261224180000_add_moment_actions` migrations before deploying this code.
 
 Scans run on Mondays at 05:00 Berlin time, for up to 50 new people per user.
 Only users seen in the last 14 days and not blocked are scanned, most recently

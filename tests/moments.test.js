@@ -177,8 +177,9 @@ test('an invalid cap blocks spending', (t) => {
 });
 
 test('the API needs a login and the switch, and only admins can change the switch', async (t) => {
-  const handlers = momentsRoutes.stack[0].route.stack.map((l) => l.handle);
-  assert.deepEqual(handlers.slice(0, 2), [userAuth, requireMomentsModule]);
+  // Both guards come before every Moments route.
+  assert.deepEqual(momentsRoutes.stack.slice(0, 2).map((l) => l.handle), [userAuth, requireMomentsModule]);
+  assert.ok(momentsRoutes.stack.slice(2).every((l) => l.route));
   const guard = adminRoutes.stack.findIndex((l) => l.handle === adminAuth);
   const toggle = adminRoutes.stack.findIndex((l) => l.route?.path === '/organizations/:organizationId/moments-module');
   assert.ok(guard >= 0 && toggle > guard);
