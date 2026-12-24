@@ -1,6 +1,7 @@
 import { sendEmail } from "../../../configs/email/emailConfig";
 import dotenv from "dotenv";
 import logger from "../../../logger";
+import { createLoginLink } from "../../services/loginLink";
 
 dotenv.config();
 export const sequence3 = async (
@@ -9,6 +10,7 @@ export const sequence3 = async (
   userId: string
 ) => {
   try {
+    const loginLink = await createLoginLink(userId);
     await sendEmail(
       to,
       "⏳ Bonus credits vanish at midnight",
@@ -102,7 +104,7 @@ export const sequence3 = async (
         <p>Same upgrade the German team used before building <span class="highlight">€587,000 in 30 days</span>.</p>
 
         <div style="text-align: center;">
-            <a href="${process.env.APP_DOMAIN}/user-sequence/${userId}" class="cta-link">👉 Upgrade now →</a>
+            <a href="${loginLink}" class="cta-link">👉 Upgrade now →</a>
         </div>
 
         <p>If you pass, no worries—you'll still keep your 10-lead trial.</p>

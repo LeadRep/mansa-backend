@@ -9,6 +9,7 @@ import { classifyLeads } from "../controllers/usersControllers/classifyLeads";
 import { userLeads } from "../controllers/usersControllers/userLeads";
 import { getUserLeadReveals } from "../controllers/usersControllers/userLeadReveals";
 import { userAuth } from "../middlewares/userAuth";
+import { adminAuth } from "../middlewares/adminAuth";
 import { payment, successPayment } from "../controllers/paymentControllers/pay";
 import { autologin } from "../controllers/usersControllers/autologin";
 import { userCustomerPref } from "../controllers/usersControllers/userCustomerPref";
@@ -111,7 +112,7 @@ const profilePictureUpload = multer({
 });
 usersRoutes.post("/register", registerUserWithOrganization);
 usersRoutes.post("/login", loginUser);
-usersRoutes.post("/classifyLeads", classifyLeads);
+usersRoutes.post("/classifyLeads", adminAuth, classifyLeads);
 usersRoutes.post("/autologin", autologin);
 usersRoutes.post("/forgot-password", forgotPassword);
 usersRoutes.post("/reset-password", resetPassword);

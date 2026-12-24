@@ -1,10 +1,12 @@
 import { sendEmail } from "../../../configs/email/emailConfig";
 import dotenv from "dotenv";
 import logger from "../../../logger";
+import { createLoginLink } from "../../services/loginLink";
 
 dotenv.config();
 export const sequence2 = async(to: string, firstName: string, userId:string) => {
   try {
+    const loginLink = await createLoginLink(userId);
     await sendEmail(
       to,
       'Still limited to 10 searches?',
@@ -85,7 +87,7 @@ export const sequence2 = async(to: string, firstName: string, userId:string) => 
         <p>Those bonus credits I set aside vanish in <span class="urgent">24 hours</span>.</p>
 
         <p>
-            <a href="${process.env.APP_DOMAIN}/user-sequence/${userId}" class="cta-link">Upgrade now (30 sec) →</a>
+            <a href="${loginLink}" class="cta-link">Upgrade now (30 sec) →</a>
         </p>
 
         <p>Need details on how that German firm did it? Let me know and I'll share.</p>
