@@ -11,6 +11,7 @@ import MomentSetting from "../../../models/MomentSetting";
 import Users from "../../../models/Users";
 import { getBfsLikeAccounts } from "../../env";
 import { aiService } from "../../http/services/aiService";
+import { getMomentView, wantedMoves, watchedFirst } from "./view";
 
 export type MomentDraft = { subject: string; body: string };
 
@@ -115,11 +116,12 @@ export const createDraft = async (moment: Moment): Promise<void> => {
   );
 };
 
-/** Prepares the newest moves in advance, so they are ready when the user arrives. */
+/** Prepares the first moves on the page in advance, so they are ready when the user arrives. */
 export const draftNewestMoments = async (userId: string, limit = 5): Promise<void> => {
+  const view = await getMomentView(userId);
   const moments = await Moment.findAll({
-    where: { user_id: userId, status: "new" },
-    order: [["started_on", "DESC"], ["createdAt", "DESC"]],
+    where: { user_id: userId, status: "new", [Op.and]: wantedMoves(view) } as any,
+    order: watchedFirst(view),
     limit,
   });
   for (const moment of moments) {

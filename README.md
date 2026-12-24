@@ -146,21 +146,36 @@ sends the message from their own mailbox. The five newest moves are drafted
 after each weekly scan, and others when opened. Drafts describe what the user
 sells only if they filled in "What do you offer?" on the Moments page.
 
+Users can list firms to **watch** (up to 100) and firms **never to show** (up to
+200), by web domain. Watched firms are searched first, using the buyer persona
+but not the ICP, and appear first. Hidden firms are excluded from the search, so
+they cost no credits, and their moves leave the review list and the email.
+
+Users choose how recent a move must be (30, 60 or 90 days) and whether to see new
+firms, new roles or both. The period limits the search; the type only filters
+what is shown, because FullEnrich cannot search by it.
+
 Users with new moves get an email on Mondays at 08:00 Berlin time. They can turn
 it off on the Moments page. It needs `APP_DOMAIN` for the link.
 
 It is **off by default per organization**. An admin turns it on under Admin >
 Users > user details. While off, the menu item is hidden, the API returns 403
 and no scans run. Run the `20261224120000_create_moments`,
-`20261224180000_add_moment_actions` and
-`20261224200000_add_offer_to_moment_settings` migrations before deploying this code.
+`20261224180000_add_moment_actions`,
+`20261224200000_add_offer_to_moment_settings`,
+`20261224210000_create_moment_firms`,
+`20261224220000_add_trigger_to_moment_settings` and
+`20261224230000_add_details_to_moment_runs` migrations before deploying this code.
 
 Scans run on Mondays at 05:00 Berlin time, for up to 50 new people per user.
 Only users seen in the last 14 days and not blocked are scanned, most recently
 active first. The manual command below skips this activity check.
 `MOMENTS_MONTHLY_CREDIT_CAP` limits FullEnrich credits per organization per
-calendar month (UTC). The default is 25; 0 stops all scans. To scan now, using
-real credits:
+calendar month (UTC). The default is 25; 0 stops all scans.
+
+Admin > Moments jobs lists every scan with its result and credits, and can start
+one for a customer. Like the command below, it uses real credits within the cap
+and skips the activity check:
 
 ```bash
 npm run moments:scan -- --userId=<uuid> --maxPeople=50

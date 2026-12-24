@@ -4,6 +4,8 @@ import Users from "./Users";
 
 export type MomentRunStatus = "running" | "completed" | "skipped" | "failed";
 
+export type MomentRunTrigger = "scheduled" | "admin" | "script";
+
 export interface MomentRunAttributes {
   id: string;
   user_id: string;
@@ -14,11 +16,17 @@ export interface MomentRunAttributes {
   moments_found: number;
   started_at: Date;
   finished_at: Date | null;
+  trigger: MomentRunTrigger;
+  /** The admin who started it, if any. */
+  started_by: string | null;
+  /** Why it was skipped or failed. */
+  reason: string | null;
+  error: string | null;
 }
 
 type MomentRunCreationAttributes = Optional<
   MomentRunAttributes,
-  "id" | "credits_used" | "people_checked" | "moments_found" | "finished_at"
+  "id" | "credits_used" | "people_checked" | "moments_found" | "finished_at" | "trigger" | "started_by" | "reason" | "error"
 >;
 
 /** One scan. Used for the monthly credit cap and to stop overlapping scans. */
@@ -42,6 +50,10 @@ MomentRun.init(
     moments_found: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
     started_at: { type: DataTypes.DATE, allowNull: false },
     finished_at: { type: DataTypes.DATE, allowNull: true },
+    trigger: { type: DataTypes.STRING(20), allowNull: false, defaultValue: "scheduled" },
+    started_by: { type: DataTypes.UUID, allowNull: true },
+    reason: { type: DataTypes.STRING(30), allowNull: true },
+    error: { type: DataTypes.TEXT, allowNull: true },
   },
   {
     sequelize: database,

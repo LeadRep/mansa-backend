@@ -7,6 +7,7 @@ import Moment from "../../../models/Moment";
 import MomentSetting from "../../../models/MomentSetting";
 import Users from "../../../models/Users";
 import { findActiveMomentUsers } from "./activeUsers";
+import { getMomentView, wantedMoves, watchedFirst } from "./view";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MAX_LISTED = 5;
@@ -25,6 +26,7 @@ const TEXTS = {
     hello: (name: string) => `Hi ${name},`,
     intro: "These people match your profile and recently changed jobs:",
     was: "previously",
+    watched: "On your watchlist",
     ready: "Message drafted",
     more: (n: number) => `and ${n} more`,
     button: "Review moves",
@@ -35,6 +37,7 @@ const TEXTS = {
     hello: (name: string) => `Bonjour ${name},`,
     intro: "Ces personnes correspondent à votre profil et ont récemment changé de poste :",
     was: "auparavant",
+    watched: "Sur votre liste de suivi",
     ready: "Message rédigé",
     more: (n: number) => `et ${n} de plus`,
     button: "Examiner les mouvements",
@@ -42,23 +45,23 @@ const TEXTS = {
   },
 };
 
-export const buildBrief = (firstName: string, moments: Moment[], language: string, pageUrl: string) => {
+export const buildBrief = (firstName: string, moments: Moment[], language: string, pageUrl: string, watch: string[] = []) => {
   const t = language === "fr" ? TEXTS.fr : TEXTS.en;
   const role = (title: string | null, company: string | null) => [title, company].filter(Boolean).join(" · ");
   const listed = moments.slice(0, MAX_LISTED);
   const extra = moments.length - listed.length;
   const lines = listed.map((m) => {
     const before = role(m.previous_title, m.previous_company_name);
-    return { name: m.full_name, now: role(m.title, m.company_name), before: before && `${t.was} ${before}`, ready: Boolean(m.draft_body) };
+    return { name: m.full_name, now: role(m.title, m.company_name), before: before && `${t.was} ${before}`, notes: [m.company_domain && watch.includes(m.company_domain) && t.watched, m.draft_body && t.ready].filter(Boolean).join(" · ") };
   });
   const text = [
     t.hello(firstName), "", t.intro, "",
-    ...lines.map((l) => `- ${l.name}: ${l.now}${l.before ? ` (${l.before})` : ""}${l.ready ? ` - ${t.ready}` : ""}`),
+    ...lines.map((l) => `- ${l.name}: ${l.now}${l.before ? ` (${l.before})` : ""}${l.notes ? ` - ${l.notes}` : ""}`),
     ...(extra ? [t.more(extra)] : []), "", `${t.button}: ${pageUrl}`, "", t.why,
   ].join("\n");
   const html = `<!DOCTYPE html><html><body style="font-family:Arial,sans-serif;color:#1e293b;max-width:600px;margin:0 auto;padding:20px;line-height:1.5">
 <p>${escapeHtml(t.hello(firstName))}</p><p>${escapeHtml(t.intro)}</p>
-${lines.map((l) => `<div style="border-top:1px solid #e2e8f0;padding:12px 0"><strong>${escapeHtml(l.name)}</strong><br>${escapeHtml(l.now)}${l.before ? `<br><span style="color:#64748b">${escapeHtml(l.before)}</span>` : ""}${l.ready ? `<br><span style="color:#0177D2">${escapeHtml(t.ready)}</span>` : ""}</div>`).join("\n")}
+${lines.map((l) => `<div style="border-top:1px solid #e2e8f0;padding:12px 0"><strong>${escapeHtml(l.name)}</strong><br>${escapeHtml(l.now)}${l.before ? `<br><span style="color:#64748b">${escapeHtml(l.before)}</span>` : ""}${l.notes ? `<br><span style="color:#0177D2">${escapeHtml(l.notes)}</span>` : ""}</div>`).join("\n")}
 ${extra ? `<p>${escapeHtml(t.more(extra))}</p>` : ""}
 <p><a href="${escapeHtml(pageUrl)}" style="display:inline-block;background:#0177D2;color:#ffffff;padding:12px 24px;border-radius:8px;text-decoration:none;font-weight:bold">${escapeHtml(t.button)}</a></p>
 <p style="font-size:12px;color:#64748b">${escapeHtml(t.why)}</p></body></html>`;
@@ -70,13 +73,15 @@ export const sendBriefToUser = async (user: Users, appDomain: string): Promise<b
   const [setting] = await MomentSetting.findOrCreate({ where: { user_id: user.id } });
   if (!setting.weekly_email) return false;
 
+  const view = await getMomentView(user.id);
   const moments = await Moment.findAll({
     where: {
       user_id: user.id,
       status: "new",
       createdAt: { [Op.gte]: new Date(Date.now() - 7 * DAY_MS) },
+      [Op.and]: wantedMoves(view),
     } as any,
-    order: [["started_on", "DESC"], ["createdAt", "DESC"]],
+    order: watchedFirst(view),
   });
   if (!moments.length) return false;
 
@@ -94,7 +99,7 @@ export const sendBriefToUser = async (user: Users, appDomain: string): Promise<b
   if (!claimed) return false;
 
   const customerPref = await CustomerPref.findOne({ where: { userId: user.id } });
-  const brief = buildBrief(user.firstName, moments, getPreferredLanguage(customerPref), `${appDomain}/moments`);
+  const brief = buildBrief(user.firstName, moments, getPreferredLanguage(customerPref), `${appDomain}/moments`, view.watch);
   await sendEmail(user.email, brief.subject, brief.text, brief.html);
   return true;
 };

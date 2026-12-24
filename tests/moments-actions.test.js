@@ -13,6 +13,9 @@ const Users = require('../dist/models/Users').default;
 const { CustomerPref } = require('../dist/models/CustomerPref');
 const Moment = require('../dist/models/Moment').default;
 const MomentSetting = require('../dist/models/MomentSetting').default;
+const MomentFirm = require('../dist/models/MomentFirm').default;
+const { parseFirms, toDomain } = require('../dist/utils/services/moments/firms');
+const { addMomentFirms } = require('../dist/controllers/momentsControllers/momentFirms');
 const { aiService } = require('../dist/utils/http/services/aiService');
 const { generateMomentDraft, draftNewestMoments, splitName } = require('../dist/utils/services/moments/draftMessage');
 const { buildBrief, sendBriefToUser } = require('../dist/utils/services/moments/weeklyBrief');
@@ -80,13 +83,14 @@ test('a finished draft is replaced only when a rewrite is requested', async (t) 
 test('settings are saved one at a time and checked', async (t) => {
   const update = t.mock.fn(async () => {});
   t.mock.method(MomentSetting, 'findOrCreate', async () => [{ weekly_email: true, offer: null, update }]);
-  for (const body of [{}, { offer: 5 }, { offer: 'x'.repeat(1001) }]) {
+  for (const body of [{}, { offer: 5 }, { offer: 'x'.repeat(1001) }, { window_days: 45 }, { window_days: '30' }, { move_types: 'left' }]) {
     assert.equal((await call(actions.updateMomentSettings, body)).code, 400);
   }
   await call(actions.updateMomentSettings, { offer: ' Bonds ' });
   await call(actions.updateMomentSettings, { offer: '  ' });
   await call(actions.updateMomentSettings, { weekly_email: false });
-  assert.deepEqual(update.mock.calls.map((c) => c.arguments[0]), [{ offer: 'Bonds' }, { offer: null }, { weekly_email: false }]);
+  await call(actions.updateMomentSettings, { window_days: 30, move_types: 'new_company' });
+  assert.deepEqual(update.mock.calls.map((c) => c.arguments[0]), [{ offer: 'Bonds' }, { offer: null }, { weekly_email: false }, { window_days: 30, move_types: 'new_company' }]);
 });
 
 test('an unusable AI answer is an error, never a generic message', async (t) => {
@@ -101,6 +105,7 @@ test('an unusable AI answer is an error, never a generic message', async (t) => 
 
 test('drafting in advance skips finished drafts and survives a failure', async (t) => {
   sender(t);
+  t.mock.method(MomentFirm, 'findAll', async () => []);
   t.mock.method(Moment, 'findAll', async () => [moment({ draft_body: 'done' }), moment(), moment()]);
   let n = 0;
   t.mock.method(aiService, 'request', async () => {
@@ -144,6 +149,8 @@ test('no email when it is off, nothing is new, or another server already sent it
   const run = async ({ on = true, moments = [moment()], claimed = 1 }) => {
     t.mock.method(MomentSetting, 'findOrCreate', async () => [{ weekly_email: on }]);
     t.mock.method(MomentSetting, 'update', async () => [claimed]);
+    t.mock.method(MomentFirm, 'findAll', async () => []);
+    t.mock.method(MomentSetting, 'findByPk', async () => null);
     t.mock.method(Moment, 'findAll', async () => moments);
     t.mock.method(CustomerPref, 'findOne', async () => null);
     mails.length = 0;
@@ -159,4 +166,36 @@ test('no email when it is off, nothing is new, or another server already sent it
 test('names are split for the pipeline', () => {
   assert.deepEqual(splitName(' Ada  van Example '), { first_name: 'Ada', last_name: 'van Example' });
   assert.deepEqual(splitName('Ada'), { first_name: 'Ada', last_name: '' });
+});
+
+test('web addresses are recognized and everything else is refused', () => {
+  for (const [input, expected] of [
+    ['https://www.Allianz.com/en?x=1', 'allianz.com'], ['allianz.co.uk', 'allianz.co.uk'],
+    ['müller.de', 'xn--mller-kva.de'], ['Allianz', null], ['a@allianz.com', null], ['10.0.0.1', null],
+    ['Dr. Oetker', null], ["x.com' OR 1=1", null], ['', null],
+  ]) assert.equal(toDomain(input), expected, input);
+});
+
+test('pasted lists keep names and report lines without a web address', () => {
+  assert.deepEqual(parseFirms('Allianz SE, allianz.com\r\nBMW\n"Siemens"\thttps://siemens.com\n\na.com; b.com\nallianz.com'), {
+    firms: [
+      { domain: 'allianz.com', name: 'Allianz SE' }, { domain: 'siemens.com', name: 'Siemens' },
+      { domain: 'a.com', name: null }, { domain: 'b.com', name: null },
+    ],
+    invalid: ['BMW'],
+  });
+});
+
+test('firm lists reject bad input and stop at their limit', async (t) => {
+  t.mock.method(MomentFirm, 'findAll', async () => Array.from({ length: 100 }, (_, i) => ({ domain: `f${i}.com`, kind: 'watch' })));
+  const save = t.mock.method(MomentFirm, 'bulkCreate', async () => []);
+  assert.equal((await call(addMomentFirms, { kind: 'other', text: 'a.com' })).code, 400);
+  assert.equal((await call(addMomentFirms, { kind: 'watch', text: ' ' })).code, 400);
+  assert.equal((await call(addMomentFirms, { kind: 'watch', text: 'new.com' })).code, 422);
+  assert.equal(save.mock.callCount(), 0);
+});
+
+test('the brief marks moves at watched firms', () => {
+  const brief = buildBrief('Sam', [moment({ company_domain: 'a.com' }), moment({ company_domain: 'b.com' })], 'en', 'x', ['a.com']);
+  assert.equal(brief.text.split('On your watchlist').length, 2);
 });

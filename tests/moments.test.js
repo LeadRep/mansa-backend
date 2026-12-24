@@ -12,9 +12,12 @@ const { CustomerPref } = require('../dist/models/CustomerPref');
 const { Leads } = require('../dist/models/Leads');
 const Moment = require('../dist/models/Moment').default;
 const MomentRun = require('../dist/models/MomentRun').default;
+const MomentFirm = require('../dist/models/MomentFirm').default;
+const MomentSetting = require('../dist/models/MomentSetting').default;
 const { fullenrichService } = require('../dist/utils/http/services/fullenrichService');
 const { detectMove } = require('../dist/utils/services/moments/detectMove');
-const { scanMomentsForUser, runScheduledMomentScans, getMonthlyCreditCap } = require('../dist/utils/services/moments/scanMoments');
+const { scanMomentsForUser, startScanInBackground, runScheduledMomentScans, getMonthlyCreditCap } = require('../dist/utils/services/moments/scanMoments');
+const { startMomentRun } = require('../dist/controllers/adminControllers/momentRuns');
 const { requireMomentsModule } = require('../dist/middlewares/requireMomentsModule');
 const { userAuth } = require('../dist/middlewares/userAuth');
 const { adminAuth } = require('../dist/middlewares/adminAuth');
@@ -68,7 +71,7 @@ test('moves without a start date inside the window are ignored', () => {
   assert.equal(detectMove({ id: '1', full_name: 'A' }, 90, NOW), null);
 });
 
-function setup(t, { moments = true, fullenrich = true, pref = { ICP: { geographical_focus: 'Germany' }, BP: {} }, used = 0, pages = [], existing = [] } = {}) {
+function setup(t, { moments = true, fullenrich = true, pref = { ICP: { geographical_focus: 'Germany' }, BP: {} }, used = 0, pages = [], existing = [], firms = [], setting = null } = {}) {
   const updates = [];
   const created = [];
   t.mock.method(Users, 'findByPk', async () => ({ id: 'user-1', organization_id: 'org-1' }));
@@ -77,9 +80,11 @@ function setup(t, { moments = true, fullenrich = true, pref = { ICP: { geographi
   t.mock.method(CustomerPref, 'findOne', async () => pref && Object.freeze({ ...pref }));
   t.mock.method(CustomerPref, 'update', async () => { throw new Error('profile must not change'); });
   t.mock.method(Leads, 'bulkCreate', async () => { throw new Error('leads must not change'); });
+  t.mock.method(MomentFirm, 'findAll', async () => firms);
+  t.mock.method(MomentSetting, 'findByPk', async () => setting);
   t.mock.method(MomentRun, 'update', async () => [0]);
   t.mock.method(MomentRun, 'sum', async () => used);
-  const startRun = t.mock.method(MomentRun, 'create', async () => ({ update: async (v) => updates.push(v) }));
+  const startRun = t.mock.method(MomentRun, 'create', async () => ({ id: 'run-1', update: async (v) => updates.push(v) }));
   t.mock.method(Moment, 'findAll', async () => existing);
   t.mock.method(Moment, 'bulkCreate', async (rows) => created.push(...rows));
   const search = t.mock.method(fullenrichService, 'searchPeople', async () => {
@@ -95,7 +100,9 @@ test('nothing is searched while the switch, FullEnrich or the profile is missing
     const { search, startRun } = setup(t, options);
     assert.equal((await scanMomentsForUser('user-1')).status, 'skipped');
     assert.equal(search.mock.callCount(), 0);
-    assert.equal(startRun.mock.callCount(), 0);
+    // A missing profile is recorded for admins; a closed switch is not.
+    const recorded = startRun.mock.calls.map((call) => [call.arguments[0].status, call.arguments[0].reason]);
+    assert.deepEqual(recorded, 'pref' in options ? [['skipped', 'no_profile']] : []);
     t.mock.restoreAll();
   }
 });
@@ -120,6 +127,46 @@ test('a scan adds the job-change filter, stores moves and skips known ones', asy
   assert.equal(second.search_after, 'next');
   assert.equal(second.limit, 49);
   assert.equal(updates.at(-1).status, 'completed');
+});
+
+test('watched firms are searched first by buyer persona only, and hidden firms are excluded', async (t) => {
+  const now = new Date();
+  const start = daysAgo(5, now);
+  const { search, created } = setup(t, {
+    pref: { ICP: { geographical_focus: 'Germany', company_size: '11-50' }, BP: { role: 'CIO' } },
+    firms: [{ domain: 'target.test', kind: 'watch' }, { domain: 'client.test', kind: 'hide' }],
+    pages: [
+      { people: [person('w', job('CIO', 'target', start))], metadata: { credits: 0.25 } },
+      { people: [person('w', job('CIO', 'target', start)), person('c', job('CIO', 'client', start))], metadata: { credits: 0.25 } },
+    ],
+  });
+  assert.equal((await scanMomentsForUser('user-1', 50)).creditsUsed, 0.5);
+  const [watch, profile] = search.mock.calls.map((c) => c.arguments[0]);
+  assert.deepEqual(watch.current_company_domains, [{ value: 'target.test', exact_match: true, exclude: false }]);
+  assert.equal(watch.current_position_titles[0].value, 'CIO');
+  assert.ok(!watch.person_locations && !watch.current_company_headcounts);
+  assert.deepEqual(profile.current_company_domains, [{ value: 'client.test', exact_match: true, exclude: true }]);
+  assert.ok(profile.person_locations && profile.current_company_headcounts);
+  // Both searches share one budget, and a hidden firm is dropped even if it is returned.
+  assert.equal(profile.limit, watch.limit - 1);
+  assert.deepEqual(created.map((m) => m.person_id), ['w']);
+});
+
+test('the chosen period limits the search, and all move types are kept', async (t) => {
+  const now = new Date();
+  const { search, created } = setup(t, {
+    setting: { window_days: 30, move_types: 'new_role' },
+    pages: [{ people: [person('recent', job('CIO', 'a', daysAgo(20, now))), person('older', job('CIO', 'b', daysAgo(45, now)))], metadata: { credits: 0.5 } }],
+  });
+  await scanMomentsForUser('user-1');
+  assert.equal(search.mock.calls[0].arguments[0].current_company_days_since_last_job_change[0].max, 30);
+  assert.deepEqual(created.map((m) => [m.person_id, m.type]), [['recent', 'new_company']]);
+});
+
+test('a list of hidden firms alone never triggers a search', async (t) => {
+  const { search } = setup(t, { pref: { ICP: {}, BP: {} }, firms: [{ domain: 'client.test', kind: 'hide' }] });
+  assert.equal((await scanMomentsForUser('user-1')).reason, 'no_profile');
+  assert.equal(search.mock.callCount(), 0);
 });
 
 test('the monthly cap limits the request size and then stops searches', async (t) => {
@@ -195,4 +242,30 @@ test('the API needs a login and the switch, and only admins can change the switc
     t.mock.restoreAll();
   }
   assert.equal(Organizations.getAttributes().momentsModule.defaultValue, false);
+});
+
+test('an admin start answers before the scan ends and is recorded as theirs', async (t) => {
+  const { search, startRun, updates } = setup(t, {});
+  let finish;
+  search.mock.mockImplementation(() => new Promise((resolve, reject) => { finish = () => reject(new Error('provider down')); }));
+  assert.deepEqual(await startScanInBackground('user-1', 10, 'admin-1'), { runId: 'run-1' });
+  assert.deepEqual([startRun.mock.calls[0].arguments[0].trigger, startRun.mock.calls[0].arguments[0].started_by], ['admin', 'admin-1']);
+  while (!finish) await new Promise(setImmediate);
+  finish();
+  while (updates.at(-1)?.status !== 'failed') await new Promise(setImmediate);
+  assert.deepEqual([updates.at(-1).reason, updates.at(-1).error], ['provider_error', 'provider down']);
+});
+
+test('an admin start says why it was refused and rejects bad input', async (t) => {
+  setup(t, { moments: false });
+  const call = async (body) => {
+    const response = { status(code) { this.code = code; return this; }, json(value) { this.body = value; return this; } };
+    await startMomentRun({ body, user: { id: 'admin-1' } }, response);
+    return response;
+  };
+  const userId = '22222222-2222-4222-8222-222222222222';
+  assert.equal((await call({ userId, maxPeople: 10 })).code, 409);
+  for (const body of [{}, { userId: 'x', maxPeople: 10 }, { userId, maxPeople: 0 }, { userId, maxPeople: 101 }, { userId, maxPeople: 1.5 }]) {
+    assert.equal((await call(body)).code, 400);
+  }
 });

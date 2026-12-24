@@ -10,6 +10,7 @@ import {
   updateOrganizationFullenrichModule,
   updateOrganizationMomentsModule,
 } from "../controllers/adminControllers/users";
+import { getMomentScanInfo, listMomentRuns, startMomentRun } from "../controllers/adminControllers/momentRuns";
 import { getGeneralLeads } from "../controllers/adminControllers/leads";
 import { generateLeadsAdmin } from "../controllers/adminControllers/generateLeads";
 import { startAdminSearchContactEnrichment, getAdminSearchContactEnrichment } from "../controllers/fullenrich/searchContactEnrichment";
@@ -77,6 +78,11 @@ adminRoutes.get("/users/:id", getUserDetails);
 adminRoutes.put("/users/:id", updateUser);
 adminRoutes.put("/users/:userId/preferences", updateCustomerPref);
 adminRoutes.put("/organizations/:organizationId/moments-module", updateOrganizationMomentsModule);
+
+// Moments scans
+adminRoutes.get("/moments/runs", listMomentRuns);
+adminRoutes.post("/moments/runs", startMomentRun);
+adminRoutes.get("/moments/users/:userId", getMomentScanInfo);
 
 // Leads Routes
 adminRoutes.post("/leads/search", generateLeadsAdmin);

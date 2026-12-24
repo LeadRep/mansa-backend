@@ -5,7 +5,7 @@ import logger from "../../logger";
 import { DealContact } from "../../models/DealContacts";
 import Deals from "../../models/Deals";
 import Moment, { SKIP_REASONS, SkipReason } from "../../models/Moment";
-import MomentSetting from "../../models/MomentSetting";
+import MomentSetting, { MOVE_TYPES, MomentSettingAttributes, WINDOW_DAYS } from "../../models/MomentSetting";
 import sendResponse from "../../utils/http/sendResponse";
 import { createDraft, splitName } from "../../utils/services/moments/draftMessage";
 import { createDeal } from "../usersControllers/deals/createDeal";
@@ -181,8 +181,8 @@ export const restoreMoment = withMoment("restore the move", async (moment, _requ
 
 export const updateMomentSettings = async (request: Request, response: Response) => {
   try {
-    const { weekly_email, offer } = request.body ?? {};
-    const changes: { weekly_email?: boolean; offer?: string | null } = {};
+    const { weekly_email, offer, window_days, move_types } = request.body ?? {};
+    const changes: Partial<MomentSettingAttributes> = {};
     if (weekly_email !== undefined) {
       if (typeof weekly_email !== "boolean") {
         sendResponse(response, 400, "weekly_email must be a boolean");
@@ -197,14 +197,33 @@ export const updateMomentSettings = async (request: Request, response: Response)
       }
       changes.offer = offer.trim() || null;
     }
+    if (window_days !== undefined) {
+      if (!WINDOW_DAYS.includes(window_days)) {
+        sendResponse(response, 400, `window_days must be one of: ${WINDOW_DAYS.join(", ")}`);
+        return;
+      }
+      changes.window_days = window_days;
+    }
+    if (move_types !== undefined) {
+      if (!MOVE_TYPES.includes(move_types)) {
+        sendResponse(response, 400, `move_types must be one of: ${MOVE_TYPES.join(", ")}`);
+        return;
+      }
+      changes.move_types = move_types;
+    }
     if (!Object.keys(changes).length) {
-      sendResponse(response, 400, "weekly_email or offer is required");
+      sendResponse(response, 400, "At least one setting is required");
       return;
     }
     const [setting] = await MomentSetting.findOrCreate({ where: { user_id: request.user!.id } });
     await setting.update(changes);
     sendResponse(response, 200, "Settings saved", {
-      settings: { weekly_email: setting.weekly_email, offer: setting.offer ?? null },
+      settings: {
+        weekly_email: setting.weekly_email,
+        offer: setting.offer ?? null,
+        window_days: setting.window_days,
+        move_types: setting.move_types,
+      },
     });
   } catch (error) {
     logger.error(error, "Moments: saving settings failed");
