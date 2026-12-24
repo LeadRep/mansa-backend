@@ -21,6 +21,7 @@ import { newUserSequence } from "./utils/services/newUserSequence";
 import pinoLogger from "./logger";
 import { initSocket } from "./utils/socket";
 import {customerPreferenceAllowanceRefresh} from "./utils/services/customerPreferenceAllowanceRefresh";
+import { runScheduledMomentScans } from "./utils/services/moments/scanMoments";
 import { fullenrichWebhook } from "./controllers/fullenrich/fullenrichController";
 dotenv.config();
 
@@ -105,6 +106,17 @@ cron.schedule('1 0 * * *', async () => {
   }
 }, {
   timezone: 'America/New_York'
+});
+
+// Weekly job-move scan, only for organizations with the Moments module on
+cron.schedule('0 5 * * 1', async () => {
+  try {
+    await runScheduledMomentScans();
+  } catch (error) {
+    pinoLogger.error(error, 'Error in weekly Moments scan:');
+  }
+}, {
+  timezone: 'Europe/Berlin'
 });
 server.listen(port, () => {
     pinoLogger.info(`App running at port ${port}`);

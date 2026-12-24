@@ -17,6 +17,7 @@ import sharedRoutes from "./sharedRoutes";
 import blogRoutes from "./blogRoutes";
 import invitationsRoutes from "./invitationsRoutes";
 import fullenrichRoutes from "./fullenrichRoutes";
+import momentsRoutes from "./momentsRoutes";
 
 const indexRoutes = express.Router();
 indexRoutes.get("/", index);
@@ -31,6 +32,7 @@ indexRoutes.use("/shared", sharedRoutes);
 indexRoutes.use("/blogs", blogRoutes);
 indexRoutes.use("/invitations", invitationsRoutes);
 indexRoutes.use("/fullenrich", fullenrichRoutes);
+indexRoutes.use("/moments", momentsRoutes);
 
 // SECURITY: Admin-only utility endpoints
 indexRoutes.get("/delete-companies", adminAuth, deleteCompanies);
