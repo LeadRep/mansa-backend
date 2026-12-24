@@ -1,9 +1,10 @@
 import { Request, Response } from "express";
-import { Op } from "sequelize";
+import { literal, Op } from "sequelize";
 import logger from "../../logger";
 import { Leads } from "../../models/Leads";
 import Moment from "../../models/Moment";
 import MomentRun from "../../models/MomentRun";
+import MomentSetting from "../../models/MomentSetting";
 import sendResponse from "../../utils/http/sendResponse";
 
 const MAX_MOMENTS = 100;
@@ -15,11 +16,12 @@ export const getMoments = async (request: Request, response: Response) => {
       sendResponse(response, 401, "Unauthorized");
       return;
     }
-    const [moments, lastScan] = await Promise.all([
+    const [moments, lastScan, setting] = await Promise.all([
       Moment.findAll({
         where: { user_id: userId },
         attributes: { exclude: ["user_id", "organization_id", "updatedAt"] },
-        order: [["started_on", "DESC"], ["createdAt", "DESC"]],
+        // Moves still to review come first, so handled ones cannot push them past the limit.
+        order: [[literal(`CASE WHEN "status" = 'new' THEN 0 ELSE 1 END`), "ASC"], ["started_on", "DESC"], ["createdAt", "DESC"]],
         limit: MAX_MOMENTS,
       }),
       MomentRun.findOne({
@@ -27,6 +29,7 @@ export const getMoments = async (request: Request, response: Response) => {
         attributes: ["finished_at", "people_checked", "moments_found"],
         order: [["started_at", "DESC"]],
       }),
+      MomentSetting.findByPk(userId, { attributes: ["weekly_email"] }),
     ]);
     const leads = moments.length
       ? await Leads.findAll({
@@ -42,6 +45,7 @@ export const getMoments = async (request: Request, response: Response) => {
         already_in_leads: leadIds.has(moment.person_id),
       })),
       lastScan,
+      settings: { weekly_email: setting?.weekly_email ?? true },
     });
   } catch (error) {
     logger.error(error, "Error retrieving moments");

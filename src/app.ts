@@ -22,6 +22,7 @@ import pinoLogger from "./logger";
 import { initSocket } from "./utils/socket";
 import {customerPreferenceAllowanceRefresh} from "./utils/services/customerPreferenceAllowanceRefresh";
 import { runScheduledMomentScans } from "./utils/services/moments/scanMoments";
+import { runWeeklyBriefs } from "./utils/services/moments/weeklyBrief";
 import { fullenrichWebhook } from "./controllers/fullenrich/fullenrichController";
 dotenv.config();
 
@@ -114,6 +115,17 @@ cron.schedule('0 5 * * 1', async () => {
     await runScheduledMomentScans();
   } catch (error) {
     pinoLogger.error(error, 'Error in weekly Moments scan:');
+  }
+}, {
+  timezone: 'Europe/Berlin'
+});
+
+// Weekly email about the moves found by the scan above
+cron.schedule('0 8 * * 1', async () => {
+  try {
+    await runWeeklyBriefs();
+  } catch (error) {
+    pinoLogger.error(error, 'Error in weekly Moments briefs:');
   }
 }, {
   timezone: 'Europe/Berlin'

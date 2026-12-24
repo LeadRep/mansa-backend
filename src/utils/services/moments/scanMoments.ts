@@ -7,7 +7,9 @@ import MomentRun from "../../../models/MomentRun";
 import Organizations from "../../../models/Organizations";
 import Users from "../../../models/Users";
 import { fullenrichService } from "../../http/services/fullenrichService";
+import { findActiveMomentUsers } from "./activeUsers";
 import { DetectedMove, detectMove } from "./detectMove";
+import { draftNewestMoments } from "./draftMessage";
 
 export const MOMENTS_WINDOW_DAYS = 90;
 const CREDITS_PER_PERSON = 0.25;
@@ -16,7 +18,6 @@ const DEFAULT_MAX_PEOPLE = 50;
 const MAX_PAGES = 20;
 const STALE_RUN_MS = 60 * 60 * 1000;
 const RECENT_RUN_MS = 20 * 60 * 60 * 1000;
-export const ACTIVE_USER_DAYS = 14;
 
 export type MomentScanResult = {
   status: "completed" | "skipped" | "failed";
@@ -196,41 +197,23 @@ export const scanMomentsForUser = async (
   }
 };
 
-/**
- * Weekly job: scans users one at a time in organizations where Moments is on.
- * Only recently active users are scanned, so credits are not spent on people who left.
- */
+/** Weekly job: scans active users one at a time, then drafts messages for their newest moves. */
 export const runScheduledMomentScans = async (): Promise<void> => {
-  const organizations = await Organizations.findAll({
-    where: { momentsModule: true, fullenrichModule: true },
-    attributes: ["organization_id"],
-  });
-  for (const { organization_id } of organizations) {
-    const users = await Users.findAll({
-      where: {
-        organization_id,
-        isBlocked: null,
-        // Users who were never seen have no date and are left out too.
-        lastSeen: { [Op.gte]: new Date(Date.now() - ACTIVE_USER_DAYS * 24 * 60 * 60 * 1000) },
-      },
-      attributes: ["id"],
-      // The shared monthly cap goes to the most recently active users first.
-      order: [["lastSeen", "DESC"]],
-    });
-    for (const user of users) {
-      try {
-        // Stops a second server instance from repeating the same scan.
-        const recent = await MomentRun.findOne({
-          where: {
-            user_id: user.id,
-            status: "completed",
-            started_at: { [Op.gte]: new Date(Date.now() - RECENT_RUN_MS) },
-          },
-        });
-        if (!recent) await scanMomentsForUser(user.id);
-      } catch (error) {
-        logger.error({ err: error, userId: user.id }, "Scheduled Moments scan failed");
-      }
+  for (const user of await findActiveMomentUsers()) {
+    try {
+      // Stops a second server instance from repeating the same scan.
+      const recent = await MomentRun.findOne({
+        where: {
+          user_id: user.id,
+          status: "completed",
+          started_at: { [Op.gte]: new Date(Date.now() - RECENT_RUN_MS) },
+        },
+      });
+      if (recent) continue;
+      const scan = await scanMomentsForUser(user.id);
+      if (scan.momentsFound) await draftNewestMoments(user.id);
+    } catch (error) {
+      logger.error({ err: error, userId: user.id }, "Scheduled Moments scan failed");
     }
   }
 };

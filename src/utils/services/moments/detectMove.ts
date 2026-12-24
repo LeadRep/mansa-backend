@@ -1,6 +1,9 @@
 import type { MomentAttributes } from "../../../models/Moment";
 
-export type DetectedMove = Omit<MomentAttributes, "id" | "user_id" | "organization_id">;
+export type DetectedMove = Omit<
+  MomentAttributes,
+  "id" | "user_id" | "organization_id" | "status" | "draft_subject" | "draft_body" | "skip_reason" | "acted_at"
+>;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 // Roles at one firm often have small gaps; longer ones mean the person left and returned.

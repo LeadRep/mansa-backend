@@ -3,6 +3,9 @@ import { database } from "../configs/database/database";
 import Users from "./Users";
 
 export type MomentType = "new_company" | "new_role";
+export type MomentStatus = "new" | "approved" | "skipped";
+export const SKIP_REASONS = ["wrong_role", "wrong_company", "already_know", "not_now", "wrong_data"] as const;
+export type SkipReason = (typeof SKIP_REASONS)[number];
 
 export interface MomentAttributes {
   id: string;
@@ -20,10 +23,20 @@ export interface MomentAttributes {
   previous_company_name: string | null;
   started_on: string;
   source: string;
+  status: MomentStatus;
+  draft_subject: string | null;
+  draft_body: string | null;
+  skip_reason: SkipReason | null;
+  acted_at: Date | null;
 }
 
+type MomentCreationAttributes = Optional<
+  MomentAttributes,
+  "id" | "status" | "draft_subject" | "draft_body" | "skip_reason" | "acted_at"
+>;
+
 /** A dated job move, kept separately from Leads, which are deleted when added to a deal. */
-export class Moment extends Model<MomentAttributes, Optional<MomentAttributes, "id">> {
+export class Moment extends Model<MomentAttributes, MomentCreationAttributes> {
   [x: string]: any;
 }
 
@@ -49,6 +62,11 @@ Moment.init(
     previous_company_name: { type: DataTypes.TEXT, allowNull: true },
     started_on: { type: DataTypes.DATEONLY, allowNull: false },
     source: { type: DataTypes.STRING(20), allowNull: false },
+    status: { type: DataTypes.STRING(20), allowNull: false, defaultValue: "new" },
+    draft_subject: { type: DataTypes.TEXT, allowNull: true },
+    draft_body: { type: DataTypes.TEXT, allowNull: true },
+    skip_reason: { type: DataTypes.STRING(30), allowNull: true },
+    acted_at: { type: DataTypes.DATE, allowNull: true },
   },
   {
     sequelize: database,
