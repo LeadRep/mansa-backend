@@ -29,7 +29,7 @@ export const getMoments = async (request: Request, response: Response) => {
         attributes: ["finished_at", "people_checked", "moments_found"],
         order: [["started_at", "DESC"]],
       }),
-      MomentSetting.findByPk(userId, { attributes: ["weekly_email"] }),
+      MomentSetting.findByPk(userId, { attributes: ["weekly_email", "offer"] }),
     ]);
     const leads = moments.length
       ? await Leads.findAll({
@@ -45,7 +45,7 @@ export const getMoments = async (request: Request, response: Response) => {
         already_in_leads: leadIds.has(moment.person_id),
       })),
       lastScan,
-      settings: { weekly_email: setting?.weekly_email ?? true },
+      settings: { weekly_email: setting?.weekly_email ?? true, offer: setting?.offer ?? null },
     });
   } catch (error) {
     logger.error(error, "Error retrieving moments");

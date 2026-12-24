@@ -34,9 +34,10 @@ const call = async (handler, body, params = { id: ID }) => {
   await handler({ params, body, user: { id: 'user-1' } }, res);
   return res;
 };
-const sender = (t, pref = { ICP: {}, BP: {} }) => {
+const sender = (t, pref = { ICP: {}, BP: {} }, offer = null) => {
   t.mock.method(Users, 'findByPk', async () => ({ firstName: 'Sam', lastName: 'Seller', companyName: 'Acme', organization_id: 'org-1' }));
   t.mock.method(CustomerPref, 'findOne', async () => pref);
+  t.mock.method(MomentSetting, 'findByPk', async () => (offer ? { offer } : null));
 };
 
 test('a draft uses only facts about the move and the language of the user', async (t) => {
@@ -47,7 +48,45 @@ test('a draft uses only facts about the move and the language of the user', asyn
   assert.match(system.content, /French/);
   const facts = JSON.parse(user.content);
   assert.equal(facts.recipient.previous_company, 'Old Firm');
+  // The user's target profile must not be presented as facts about the recipient.
+  assert.deepEqual(Object.keys(facts), ['recipient', 'sender']);
   assert.deepEqual(facts.sender, { name: 'Sam Seller', company: 'Acme' });
+  assert.match(system.content, /You do not know what the sender offers/);
+});
+
+test('the offer is passed to the AI in the user\'s words, with a rule against adding claims', async (t) => {
+  sender(t, undefined, ' Bond funds ');
+  const ai = t.mock.method(aiService, 'request', async () => ({ data: { subject: 's', body: 'b' } }));
+  await generateMomentDraft(moment());
+  const [system, user] = ai.mock.calls[0].arguments[0].messages;
+  assert.equal(JSON.parse(user.content).sender.offer, 'Bond funds');
+  assert.match(system.content, /using only sender\.offer/);
+  assert.doesNotMatch(system.content, /Bond funds|You do not know/);
+});
+
+test('a finished draft is replaced only when a rewrite is requested', async (t) => {
+  sender(t);
+  const ai = t.mock.method(aiService, 'request', async () => ({ data: { subject: 's', body: 'b' } }));
+  t.mock.method(Moment, 'findOne', async () => moment({ draft_body: 'edited' }));
+  const update = t.mock.method(Moment, 'update', async () => [1]);
+  await call(actions.draftMoment);
+  await call(actions.draftMoment, { rewrite: 'yes' });
+  assert.equal(ai.mock.callCount(), 0);
+  assert.equal((await call(actions.draftMoment, { rewrite: true })).code, 200);
+  // Saved only over the text it was asked to replace.
+  assert.equal(update.mock.calls[0].arguments[1].where.draft_body, 'edited');
+});
+
+test('settings are saved one at a time and checked', async (t) => {
+  const update = t.mock.fn(async () => {});
+  t.mock.method(MomentSetting, 'findOrCreate', async () => [{ weekly_email: true, offer: null, update }]);
+  for (const body of [{}, { offer: 5 }, { offer: 'x'.repeat(1001) }]) {
+    assert.equal((await call(actions.updateMomentSettings, body)).code, 400);
+  }
+  await call(actions.updateMomentSettings, { offer: ' Bonds ' });
+  await call(actions.updateMomentSettings, { offer: '  ' });
+  await call(actions.updateMomentSettings, { weekly_email: false });
+  assert.deepEqual(update.mock.calls.map((c) => c.arguments[0]), [{ offer: 'Bonds' }, { offer: null }, { weekly_email: false }]);
 });
 
 test('an unusable AI answer is an error, never a generic message', async (t) => {

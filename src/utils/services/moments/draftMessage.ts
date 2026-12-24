@@ -7,6 +7,7 @@ import {
 import logger from "../../../logger";
 import { CustomerPref } from "../../../models/CustomerPref";
 import Moment from "../../../models/Moment";
+import MomentSetting from "../../../models/MomentSetting";
 import Users from "../../../models/Users";
 import { getBfsLikeAccounts } from "../../env";
 import { aiService } from "../../http/services/aiService";
@@ -25,11 +26,12 @@ export const splitName = (fullName: string): { first_name: string; last_name: st
  * so users never see a generic message presented as a personal draft.
  */
 export const generateMomentDraft = async (moment: Moment): Promise<MomentDraft> => {
-  const [user, customerPref] = await Promise.all([
+  const [user, customerPref, setting] = await Promise.all([
     Users.findByPk(moment.user_id, {
       attributes: ["firstName", "lastName", "companyName", "organization_id"],
     }),
     CustomerPref.findOne({ where: { userId: moment.user_id } }),
+    MomentSetting.findByPk(moment.user_id, { attributes: ["offer"] }),
   ]);
   if (!user) throw new Error("User not found");
 
@@ -48,6 +50,8 @@ export const generateMomentDraft = async (moment: Moment): Promise<MomentDraft> 
   }
 
   const language = getLanguageInstructions(getPreferredLanguage(customerPref));
+  const offer = text(setting?.offer);
+  // The ICP and buyer persona are left out: the AI presents them as facts about the recipient.
   const facts = {
     recipient: {
       name: moment.full_name,
@@ -61,8 +65,8 @@ export const generateMomentDraft = async (moment: Moment): Promise<MomentDraft> 
     sender: {
       name: [user.firstName, user.lastName].map(text).filter(Boolean).join(" "),
       company: text(user.companyName),
+      ...(offer ? { offer } : {}),
     },
-    sender_target_customers: { ICP: customerPref?.ICP, buyer_persona: customerPref?.BP },
   };
   const response = await aiService.request<any>({
     messages: [
@@ -77,10 +81,14 @@ export const generateMomentDraft = async (moment: Moment): Promise<MomentDraft> 
           "- End with one low-pressure question, then sign with the sender's name and company.\n" +
           "- At most 90 words in the body and 8 in the subject.\n" +
           "- Use only the facts given. Never invent products, results, shared contacts or past meetings. " +
-          "If the sender's offer is not clear, do not describe it.\n" +
-          "- Do not mention target customers, personas, databases or how you learned about the move.\n" +
+          (offer
+            ? "Say in one sentence what the sender offers and why it fits the new role, using only sender.offer. " +
+              "Do not add claims, numbers or promises that are not in it.\n"
+            : "You do not know what the sender offers, so do not describe it.\n") +
+          "- Do not claim to know the recipient's goals or needs, or say how you learned about the move.\n" +
           "- Never guess anyone's gender from a name. Use wording that fits any gender for both people, " +
-          "for example in French \"j'aimerais\" instead of \"je serais ravi(e)\".\n" +
+          "for example in French \"j'aimerais\" instead of \"je serais ravi\", and " +
+          "\"cela pourrait vous intéresser\" instead of \"vous pourriez être intéressé\".\n" +
           "- Plain text only, no placeholders in brackets.",
       },
       { role: "user", content: JSON.stringify(facts) },
@@ -95,12 +103,15 @@ export const generateMomentDraft = async (moment: Moment): Promise<MomentDraft> 
   return draft;
 };
 
-/** Saves a draft unless one was written, or the move was handled, in the meantime. */
+/**
+ * Saves a new draft over the one that was loaded. Saves nothing if the text
+ * changed, or the move was handled, in the meantime.
+ */
 export const createDraft = async (moment: Moment): Promise<void> => {
   const draft = await generateMomentDraft(moment);
   await Moment.update(
     { draft_subject: draft.subject, draft_body: draft.body },
-    { where: { id: moment.id, status: "new", draft_body: { [Op.is]: null as any } } }
+    { where: { id: moment.id, status: "new", draft_body: moment.draft_body ?? { [Op.is]: null as any } } }
   );
 };
 
