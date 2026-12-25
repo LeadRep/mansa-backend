@@ -1,3 +1,4 @@
+import { hideProviderName } from "../../utils/hideProviderName";
 import { randomUUID } from "crypto";
 import { Request, Response } from "express";
 import { Op } from "sequelize";
@@ -47,7 +48,7 @@ const publicJob = (job: ContactSearchEnrichmentJob) => ({
   request_id: job.request_id,
   status: job.status,
   results: job.results,
-  error: job.error_message,
+  error: job.scope === "admin" ? job.error_message : hideProviderName(job.error_message),
 });
 
 const start = (requireModule: boolean) => async (request: Request, response: Response) => {
