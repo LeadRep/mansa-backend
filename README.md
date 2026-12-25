@@ -84,7 +84,8 @@ webhook must receive the original request body and a valid FullEnrich signature.
 
 Lead generation, including after invitation acceptance, searches FullEnrich
 automatically, but new contact enrichment
-starts only after the user confirms the displayed cost. On the Leads page, users
+starts only after the user confirms the request. Customers are not shown credits
+in that dialog, and `sendResponse` removes the provider name outside `/v1/admin`. On the Leads page, users
 request the email, mobile or both for one, several or all leads. Each result is
 shown as soon as FullEnrich reports it, and a value already found or being
 searched is not requested again. Set `FULLENRICH_DISABLE_PHONE_ENRICHMENT=true`

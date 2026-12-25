@@ -5,7 +5,7 @@ export class FullenrichFilterValidationError extends Error {}
 const readSelection = (value: unknown, name: string, allowed: readonly string[]): string[] => {
   if (value === undefined || value === null) return [];
   if (!Array.isArray(value) || value.some((entry) => typeof entry !== "string" || !allowed.includes(entry))) {
-    throw new FullenrichFilterValidationError(`Invalid FullEnrich ${name} selection.`);
+    throw new FullenrichFilterValidationError(`Invalid ${name} selection.`);
   }
   return [...new Set(value)];
 };
@@ -23,7 +23,7 @@ export const getFullenrichSearchFilters = (
   );
   const mode = bp?.fullenrich_filter_mode;
   if (mode !== undefined && mode !== "hierarchical") {
-    throw new FullenrichFilterValidationError("Invalid FullEnrich filter mode.");
+    throw new FullenrichFilterValidationError("Invalid filter mode.");
   }
   if (
     mode === "hierarchical" &&
@@ -32,7 +32,7 @@ export const getFullenrichSearchFilters = (
       subfunctions.some((value) => !FULLENRICH_FUNCTIONS[functions[0]].includes(value)))
   ) {
     throw new FullenrichFilterValidationError(
-      "Subfunctions can only be selected within one FullEnrich function."
+      "Subfunctions can only be selected within one function."
     );
   }
   return { companyTypes, functions, subfunctions, mode };

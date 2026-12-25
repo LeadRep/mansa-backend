@@ -52,7 +52,8 @@ test('ambiguous start failures are recorded without retrying the provider', asyn
   const res = response();
   await startUserSearchContactEnrichment(request({ requestId, contacts }), res);
   assert.equal(res.body.data.status, 'UNKNOWN');
-  assert.match(res.body.data.error, /check fullenrich/i);
+  assert.match(res.body.data.error, /contact support with reference/i);
+  assert.doesNotMatch(JSON.stringify(res.body), /fullenrich/i);
   assert.equal(start.mock.calls.length, 1);
 });
 

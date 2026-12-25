@@ -19,9 +19,9 @@ export const fullenrichSuggestions = async (request: Request, response: Response
       return sendResponse(response, 403, "FullEnrich is not enabled for this organization");
     }
     const suggestions = await generateFullenrichAiSuggestions(ICP, BP);
-    return sendResponse(response, 200, "FullEnrich suggestions generated", suggestions);
+    return sendResponse(response, 200, "Filter suggestions generated", suggestions);
   } catch (error: unknown) {
     logger.error({ err: error, userId }, "FullEnrich suggestion generation failed");
-    return sendResponse(response, 502, "Could not generate FullEnrich suggestions. Please try again.");
+    return sendResponse(response, 502, "Could not generate filter suggestions. Please try again.");
   }
 };

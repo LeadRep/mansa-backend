@@ -85,11 +85,11 @@ test('hierarchical selections reject multiple functions with subfunctions', () =
 test('invalid saved filters are rejected rather than silently broadening searches', async () => {
   assert.throws(
     () => getFullenrichSearchFilters({}, { fullenrich_functions: ['Not a function'] }),
-    /Invalid FullEnrich function selection/
+    /Invalid function selection/
   );
   assert.throws(
     () => getFullenrichSearchFilters({ fullenrich_company_types: 'Privately Held' }, {}),
-    /Invalid FullEnrich company type selection/
+    /Invalid company type selection/
   );
 
   let status;
@@ -103,14 +103,14 @@ test('invalid saved filters are rejected rather than silently broadening searche
     body: { ICP: {}, BP: { fullenrich_subfunctions: ['Unknown'] } },
   }, response);
   assert.equal(status, 400);
-  assert.match(body.message, /Invalid FullEnrich subfunction selection/);
+  assert.match(body.message, /Invalid subfunction selection/);
 
   await admin.updateCustomerPref({
     params: { userId: 'user-1' },
     body: { ICP: { fullenrich_company_types: ['Unknown'] } },
   }, response);
   assert.equal(status, 400);
-  assert.match(body.message, /Invalid FullEnrich company type selection/);
+  assert.match(body.message, /Invalid company type selection/);
 });
 
 test('profile updates reset the cursor only when ICP or BP actually changes', async (t) => {

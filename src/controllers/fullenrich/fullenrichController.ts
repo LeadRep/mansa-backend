@@ -1,3 +1,4 @@
+import { hideProviderName } from "../../utils/hideProviderName";
 import { Request, Response } from "express";
 import crypto from "crypto";
 import { Op } from "sequelize";
@@ -361,7 +362,7 @@ export const getFullenrichJob = async (request: Request, response: Response) => 
 
     return sendResponse(response, 200, "Fullenrich job fetched", {
       status: job.status,
-      error_message: job.error_message,
+      error_message: hideProviderName(job.error_message),
       requested_fields: requestedFields,
       release_requested_at: job.release_requested_at,
       release_request_id: job.release_request_id,
@@ -507,7 +508,7 @@ export const getFullenrichJobsForLeads = async (request: Request, response: Resp
         id: job.id,
         lead_ids: job.lead_ids,
         status: job.status,
-        error_message: job.error_message,
+        error_message: hideProviderName(job.error_message),
         result_poll_failed: pollErrors.has(job.id),
         requested_fields: requestedFields,
         createdAt: job.createdAt,
