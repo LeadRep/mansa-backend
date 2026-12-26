@@ -44,6 +44,7 @@ import { startUserSearchContactEnrichment, getUserSearchContactEnrichment } from
 import {
   uploadProfilePicture,
   getUserProfile,
+  updateUserProfile,
 } from "../controllers/usersControllers/profileController";
 import {
   connectLemlist,
@@ -181,6 +182,7 @@ usersRoutes.delete("/deal/:dealId/stages/:stageId", userAuth, deleteStage);
 
 // Profile routes
 usersRoutes.get("/profile", userAuth, getUserProfile);
+usersRoutes.put("/profile", userAuth, updateUserProfile);
 usersRoutes.post(
   "/profile/picture",
   userAuth,
