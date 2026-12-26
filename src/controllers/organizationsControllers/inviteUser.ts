@@ -127,6 +127,10 @@ export const inviteUser = async (request: Request, response: Response) => {
             return sendResponse(response, 400, "Organization ID and email are required");
         }
 
+        if (role !== undefined && !["admin", "member"].includes(role)) {
+            return sendResponse(response, 400, "Role must be admin or member");
+        }
+
         const organization = await Organizations.findOne({
             where: { organization_id: organization_id }
         })

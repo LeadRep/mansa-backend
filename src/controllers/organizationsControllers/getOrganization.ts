@@ -23,7 +23,12 @@ export const getOrganization = async (request: Request, response: Response) => {
         }
 
         const users = await Users.findAll(
-            { where: { organization_id: organization_id } }
+            {
+                where: { organization_id: organization_id },
+                // Every member can read this list, so never return whole user records.
+                attributes: ["id", "firstName", "lastName", "email", "picture", "orgRole", "isVerified", "createdAt"],
+                order: [["createdAt", "ASC"]],
+            }
         );
         const userResp = users.map(u => u.get({plain: true}));
 

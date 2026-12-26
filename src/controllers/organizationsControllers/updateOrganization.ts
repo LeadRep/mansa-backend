@@ -17,12 +17,6 @@ export const updateOrganization = async (
             address,
             country,
             city,
-            plan,
-            subscriptionStartDate,
-            subscriptionEndDate,
-            basicModules,
-            imModule,
-            demoAccount,
         } = request.body;
 
         if (!userId) {
@@ -31,6 +25,10 @@ export const updateOrganization = async (
 
         if (!organization_id) {
             return sendResponse(response, 400, "Organization ID is required");
+        }
+
+        if (name !== undefined && (typeof name !== "string" || !name.trim())) {
+            return sendResponse(response, 400, "Organization name is required");
         }
 
         // Check if user is part of the organization and is owner/admin
@@ -54,24 +52,13 @@ export const updateOrganization = async (
             return sendResponse(response, 404, "Organization not found");
         }
 
-        // Update only the fields that are provided
+        // Update only the fields that are provided. Plan and modules are not customer-editable.
         const updateData: any = {};
-        if (name !== undefined) updateData.name = name;
+        if (name !== undefined) updateData.name = name.trim();
         if (website !== undefined) updateData.website = website;
         if (address !== undefined) updateData.address = address;
         if (country !== undefined) updateData.country = country;
         if (city !== undefined) updateData.city = city;
-        if (plan !== undefined) updateData.plan = plan;
-        if (subscriptionStartDate !== undefined)
-            updateData.subscriptionStartDate = subscriptionStartDate;
-        if (subscriptionEndDate !== undefined)
-            updateData.subscriptionEndDate = subscriptionEndDate;
-        if (basicModules !== undefined)
-          updateData.basicModules = basicModules;
-        if (imModule !== undefined)
-          updateData.imModule = imModule;
-        if (demoAccount !== undefined)
-          updateData.demoAccount = demoAccount;
 
         await organization.update(updateData);
 

@@ -126,6 +126,8 @@ export const getUserProfile = async (
         "picture",
         "phone",
         "organization_id",
+        "orgRole",
+        "subscriptionName",
       ],
     });
 
@@ -145,5 +147,40 @@ export const getUserProfile = async (
       "getUserProfile Error"
     );
     return sendResponse(response, 500, "Internal Server Error", null, error.message);
+  }
+};
+
+const PROFILE_FIELDS = { firstName: 100, lastName: 100, phone: 40 } as const;
+
+/** Updates the caller's own name and phone number. */
+export const updateUserProfile = async (
+  request: Request & { user?: any },
+  response: Response
+) => {
+  try {
+    const changes: { firstName?: string; lastName?: string; phone?: string | null } = {};
+    for (const field of Object.keys(PROFILE_FIELDS) as (keyof typeof PROFILE_FIELDS)[]) {
+      const value = request.body?.[field];
+      if (value === undefined) continue;
+      if (typeof value !== "string" || value.trim().length > PROFILE_FIELDS[field]) {
+        return sendResponse(response, 400, `${field} is not valid`);
+      }
+      const text = value.trim();
+      if (field === "phone") changes.phone = text || null;
+      else if (text) changes[field] = text;
+      else return sendResponse(response, 400, `${field} is required`);
+    }
+
+    const user = await Users.findOne({ where: { id: request.user?.id } });
+    if (!user) return sendResponse(response, 404, "User not found");
+
+    await user.update(changes as any);
+    const { id, firstName, lastName, email, picture, phone } = user.get({ plain: true });
+    return sendResponse(response, 200, "Profile updated", {
+      user: { id, firstName, lastName, email, picture, phone },
+    });
+  } catch (error: any) {
+    logger.error(error, "updateUserProfile Error");
+    return sendResponse(response, 500, "Internal Server Error");
   }
 };
