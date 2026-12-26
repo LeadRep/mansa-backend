@@ -22,6 +22,7 @@ import pinoLogger from "./logger";
 import { initSocket } from "./utils/socket";
 import {customerPreferenceAllowanceRefresh} from "./utils/services/customerPreferenceAllowanceRefresh";
 import { runScheduledMomentScans } from "./utils/services/moments/scanMoments";
+import { runWeeklyFirmNews } from "./utils/services/moments/firmNews";
 import { runWeeklyBriefs } from "./utils/services/moments/weeklyBrief";
 import { fullenrichWebhook } from "./controllers/fullenrich/fullenrichController";
 dotenv.config();
@@ -107,6 +108,17 @@ cron.schedule('1 0 * * *', async () => {
   }
 }, {
   timezone: 'America/New_York'
+});
+
+// Weekly news check for watched firms. It uses no FullEnrich credits
+cron.schedule('0 3 * * 1', async () => {
+  try {
+    await runWeeklyFirmNews();
+  } catch (error) {
+    pinoLogger.error(error, 'Error in weekly firm news check:');
+  }
+}, {
+  timezone: 'Europe/Berlin'
 });
 
 // Weekly job-move scan, only for organizations with the Moments module on

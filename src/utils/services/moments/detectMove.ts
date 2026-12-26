@@ -3,7 +3,7 @@ import { toDomain } from "./firms";
 
 export type DetectedMove = Omit<
   MomentAttributes,
-  "id" | "user_id" | "organization_id" | "status" | "draft_subject" | "draft_body" | "skip_reason" | "acted_at"
+  "id" | "news_id" | "user_id" | "organization_id" | "status" | "draft_subject" | "draft_body" | "skip_reason" | "acted_at"
 >;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -24,6 +24,26 @@ const isSameCompany = (a: any, b: any): boolean => {
   return Boolean(nameA && nameA === text(b?.name)?.toLowerCase());
 };
 
+/** The person and their current job, or null when something needed is missing. */
+export const readPerson = (person: any) => {
+  const current = person?.employment?.current;
+  const person_id = text(person?.id);
+  const full_name = text(person?.full_name) ||
+    text([person?.first_name, person?.last_name].filter(Boolean).join(" "));
+  const title = text(current?.title);
+  const company_name = text(current?.company?.name);
+  if (!person_id || !full_name || !title || !company_name) return null;
+  return {
+    person_id,
+    full_name,
+    linkedin_url: text(person.social_profiles?.professional_network?.url),
+    location: [person.location?.city, person.location?.country].map(text).filter(Boolean).join(", ") || null,
+    title,
+    company_name,
+    company_domain: toDomain(text(current.company?.domain) ?? ""),
+  };
+};
+
 /**
  * Turns a FullEnrich person into a move, using only dates in their job history.
  * Returns null when the current job has no start date inside the window.
@@ -33,14 +53,10 @@ export const detectMove = (
   windowDays: number,
   now = new Date()
 ): DetectedMove | null => {
+  const details = readPerson(person);
   const current = person?.employment?.current;
-  const personId = text(person?.id);
-  const fullName = text(person?.full_name) ||
-    text([person?.first_name, person?.last_name].filter(Boolean).join(" "));
-  const title = text(current?.title);
-  const companyName = text(current?.company?.name);
   const startedAt = time(current?.start_at);
-  if (!personId || !fullName || !title || !companyName || startedAt === null) return null;
+  if (!details || startedAt === null) return null;
   if (startedAt > now.getTime() || now.getTime() - startedAt > windowDays * DAY_MS) return null;
 
   const history: any[] = Array.isArray(person.employment.all) ? person.employment.all : [];
@@ -57,14 +73,8 @@ export const detectMove = (
   const previous = sameCompany ?? earlier.find(({ end }) => end !== null);
 
   return {
-    person_id: personId,
-    full_name: fullName,
-    linkedin_url: text(person.social_profiles?.professional_network?.url),
-    location: [person.location?.city, person.location?.country].map(text).filter(Boolean).join(", ") || null,
+    ...details,
     type: sameCompany ? "new_role" : "new_company",
-    title,
-    company_name: companyName,
-    company_domain: toDomain(text(current.company?.domain) ?? ""),
     previous_title: text(previous?.job.title),
     previous_company_name: text(previous?.job.company?.name),
     started_on: new Date(startedAt).toISOString().slice(0, 10),

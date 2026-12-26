@@ -65,7 +65,7 @@ export const creditsUsedThisMonth = async (organizationId: string): Promise<numb
   return Number(total) || 0;
 };
 
-const startRun = async (
+export const startRun = async (
   userId: string,
   organizationId: string,
   source: { trigger: MomentRunTrigger; started_by: string | null }
@@ -274,6 +274,7 @@ export const runScheduledMomentScans = async (): Promise<void> => {
         where: {
           user_id: user.id,
           status: "completed",
+          trigger: { [Op.ne]: "news" },
           started_at: { [Op.gte]: new Date(Date.now() - RECENT_RUN_MS) },
         },
       });

@@ -33,10 +33,10 @@ export const wantedMoves = ({ hide, window_days, move_types }: MomentView): Wher
   ...(hide.length
     ? [{ company_domain: { [Op.or]: [{ [Op.is]: null as any }, { [Op.notIn]: hide }] } }]
     : []),
-  ...(move_types !== "all" ? [{ type: move_types }] : []),
+  ...(move_types !== "all" ? [{ type: [move_types, "news"] }] : []),
   // Measured from when the move was found, so a move does not disappear while it waits for review.
   ...(window_days < DEFAULT_WINDOW_DAYS
-    ? [literal(`"started_on" >= "createdAt"::date - ${Number(window_days)}`) as any]
+    ? [literal(`("type" = 'news' OR "started_on" >= "createdAt"::date - ${Number(window_days)})`) as any]
     : []),
 ];
 
