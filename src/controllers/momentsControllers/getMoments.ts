@@ -2,6 +2,7 @@ import { Request, Response } from "express";
 import { literal, Op } from "sequelize";
 import logger from "../../logger";
 import { Leads } from "../../models/Leads";
+import FirmNews from "../../models/FirmNews";
 import Moment from "../../models/Moment";
 import MomentRun from "../../models/MomentRun";
 import sendResponse from "../../utils/http/sendResponse";
@@ -31,7 +32,7 @@ export const getMoments = async (request: Request, response: Response) => {
         limit: MAX_MOMENTS,
       }),
       MomentRun.findOne({
-        where: { user_id: userId, status: "completed" },
+        where: { user_id: userId, status: "completed", trigger: { [Op.ne]: "news" } },
         attributes: ["finished_at", "people_checked", "moments_found"],
         order: [["started_at", "DESC"]],
       }),
@@ -42,12 +43,18 @@ export const getMoments = async (request: Request, response: Response) => {
           attributes: ["external_id"],
         })
       : [];
+    const newsIds = moments.map((m) => m.news_id).filter(Boolean) as string[];
+    const news = newsIds.length
+      ? await FirmNews.findAll({ where: { id: { [Op.in]: newsIds } }, attributes: ["id", "headline", "source_url", "published_on"] })
+      : [];
+    const newsById = new Map(news.map((item) => [item.id, item]));
     const leadIds = new Set(leads.map((lead) => lead.external_id));
 
     sendResponse(response, 200, "Moments retrieved successfully", {
       moments: moments.map((moment) => ({
         ...moment.get({ plain: true }),
         watched: Boolean(moment.company_domain && view.watch.includes(moment.company_domain)),
+        news: (moment.news_id && newsById.get(moment.news_id)) || null,
         already_in_leads: leadIds.has(moment.person_id),
       })),
       lastScan,
@@ -56,6 +63,7 @@ export const getMoments = async (request: Request, response: Response) => {
         offer: view.offer,
         window_days: view.window_days,
         move_types: view.move_types,
+        has_news: true,
         has_firms: view.watch.length + view.hide.length > 0,
       },
     });

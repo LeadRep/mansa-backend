@@ -78,6 +78,8 @@ export const sendBriefToUser = async (user: Users, appDomain: string): Promise<b
     where: {
       user_id: user.id,
       status: "new",
+      // People the user asked for themselves are not news to them.
+      type: { [Op.ne]: "news" },
       createdAt: { [Op.gte]: new Date(Date.now() - 7 * DAY_MS) },
       [Op.and]: wantedMoves(view),
     } as any,

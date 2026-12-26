@@ -2,7 +2,8 @@ import { DataTypes, Model, Optional } from "sequelize";
 import { database } from "../configs/database/database";
 import Users from "./Users";
 
-export type MomentType = "new_company" | "new_role";
+/** "news" is a person found because of news about their firm, not a job move. */
+export type MomentType = "new_company" | "new_role" | "news";
 export type MomentStatus = "new" | "approved" | "skipped";
 export const SKIP_REASONS = ["wrong_role", "wrong_company", "already_know", "not_now", "wrong_data"] as const;
 export type SkipReason = (typeof SKIP_REASONS)[number];
@@ -21,7 +22,9 @@ export interface MomentAttributes {
   company_domain: string | null;
   previous_title: string | null;
   previous_company_name: string | null;
+  /** The start of the job or, for "news", the date of the news. */
   started_on: string;
+  news_id: string | null;
   source: string;
   status: MomentStatus;
   draft_subject: string | null;
@@ -32,7 +35,7 @@ export interface MomentAttributes {
 
 type MomentCreationAttributes = Optional<
   MomentAttributes,
-  "id" | "status" | "draft_subject" | "draft_body" | "skip_reason" | "acted_at"
+  "id" | "news_id" | "status" | "draft_subject" | "draft_body" | "skip_reason" | "acted_at"
 >;
 
 /** A dated job move, kept separately from Leads, which are deleted when added to a deal. */
@@ -61,6 +64,7 @@ Moment.init(
     previous_title: { type: DataTypes.TEXT, allowNull: true },
     previous_company_name: { type: DataTypes.TEXT, allowNull: true },
     started_on: { type: DataTypes.DATEONLY, allowNull: false },
+    news_id: { type: DataTypes.UUID, allowNull: true },
     source: { type: DataTypes.STRING(20), allowNull: false },
     status: { type: DataTypes.STRING(20), allowNull: false, defaultValue: "new" },
     draft_subject: { type: DataTypes.TEXT, allowNull: true },

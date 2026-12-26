@@ -11,6 +11,7 @@ import {
   updateOrganizationMomentsModule,
 } from "../controllers/adminControllers/users";
 import { listEnrichmentJobs } from "../controllers/adminControllers/enrichmentJobs";
+import { listNewsRuns, startNewsRun } from "../controllers/adminControllers/newsRuns";
 import { getMomentScanInfo, listMomentRuns, startMomentRun } from "../controllers/adminControllers/momentRuns";
 import { getGeneralLeads } from "../controllers/adminControllers/leads";
 import { generateLeadsAdmin } from "../controllers/adminControllers/generateLeads";
@@ -87,6 +88,10 @@ adminRoutes.get("/enrichment/jobs", listEnrichmentJobs);
 adminRoutes.get("/moments/runs", listMomentRuns);
 adminRoutes.post("/moments/runs", startMomentRun);
 adminRoutes.get("/moments/users/:userId", getMomentScanInfo);
+
+// Fund news checks
+adminRoutes.get("/news/runs", listNewsRuns);
+adminRoutes.post("/news/runs", startNewsRun);
 
 // Leads Routes
 adminRoutes.post("/leads/search", generateLeadsAdmin);

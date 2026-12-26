@@ -4,7 +4,7 @@ import Users from "./Users";
 
 export type MomentRunStatus = "running" | "completed" | "skipped" | "failed";
 
-export type MomentRunTrigger = "scheduled" | "admin" | "script";
+export type MomentRunTrigger = "scheduled" | "admin" | "script" | "news";
 
 export interface MomentRunAttributes {
   id: string;

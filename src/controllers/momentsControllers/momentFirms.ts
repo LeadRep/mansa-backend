@@ -4,6 +4,7 @@ import { database } from "../../configs/database/database";
 import logger from "../../logger";
 import MomentFirm, { FIRM_KINDS, FirmKind } from "../../models/MomentFirm";
 import sendResponse from "../../utils/http/sendResponse";
+import { checkNewFirms } from "../../utils/services/moments/firmNews";
 import { parseFirms } from "../../utils/services/moments/firms";
 
 export const MAX_FIRMS: Record<FirmKind, number> = { watch: 100, hide: 200 };
@@ -50,6 +51,8 @@ export const addMomentFirms = async (request: Request, response: Response) => {
         )
       );
     }
+    // Runs on after the reply, so the first news does not wait for Monday.
+    if (kind === "watch") void checkNewFirms(firms.map((firm) => firm.domain));
     sendResponse(response, 200, "Firms saved", { firms: await listFirms(userId), limits: MAX_FIRMS, added: others, invalid });
   } catch (error) {
     logger.error(error, "Moments: saving firms failed");

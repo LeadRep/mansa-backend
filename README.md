@@ -190,6 +190,32 @@ npm run moments:scan -- --userId=<uuid> --maxPeople=50
 
 FullEnrich updates its database monthly, so recent moves can appear late.
 
+### Fund news
+
+The Fund news tab lists fund launches, fund closes, mandates and senior
+appointments from the websites of watched firms, for 60 days. Every item keeps
+the page's own headline, a date and a link; an item whose headline or date is not
+on the page is dropped. Items are not summarised, so amounts are the firm's own.
+
+Pages are read on Mondays at 03:00 Berlin time, and soon after a firm is added
+(the first 20 of a list). A firm is read at most once in six days, whoever
+watches it, and the AI runs only if its page changed. This uses no FullEnrich
+credits. The reader follows `robots.txt`, refuses private network addresses and
+does not work around sites that block robots; those show "News not available".
+`FUND_NEWS_USER_AGENT` optionally sets the name it gives to websites, such as a
+bot name and contact page.
+
+"Find who to contact" searches that firm for up to three people matching the
+buyer persona (0.75 credits at most, within `MOMENTS_MONTHLY_CREDIT_CAP`) and puts
+them in the review list. It runs only when clicked, and once per item and user.
+
+Admin > News jobs lists every check with its page, result, duration and error, and
+can check a watched firm again without waiting for Monday. Searches from "Find who
+to contact" are listed under Moments jobs, because they use credits.
+
+Run the `20261226100000_create_firm_news` and
+`20261226110000_create_firm_news_runs` migrations before deploying this code.
+
 ## Known gaps
 
 The AI `get_lead_by_id` and `list_leads` tools in
