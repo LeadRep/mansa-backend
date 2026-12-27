@@ -17,6 +17,7 @@ export interface OrganizationsAttributes {
     shareLeads?: boolean;
     fullenrichModule?: boolean;
     momentsModule?: boolean;
+    investmentFirm?: boolean;
     nextRefresh?: Date;
 }
 
@@ -121,6 +122,13 @@ Organizations.init(
           allowNull: false,
           defaultValue: false,
           field: "moments_module",
+        },
+        /** Shows the "Investment firms" page. */
+        investmentFirm: {
+          type: DataTypes.BOOLEAN,
+          allowNull: false,
+          defaultValue: false,
+          field: "investment_firm",
         }
     },
     {

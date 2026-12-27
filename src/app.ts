@@ -6,6 +6,7 @@ import cors from "cors";
 import { database } from "./configs/database/database";
 import { json, urlencoded } from "body-parser";
 import cron from "node-cron";
+import { runFirmDirectorySync } from "./utils/services/firmDirectory/schedule";
 import http from "http";
 import {
   pinoHttpMiddleware,
@@ -140,6 +141,11 @@ cron.schedule('0 8 * * 1', async () => {
     pinoLogger.error(error, 'Error in weekly Moments briefs:');
   }
 }, {
+  timezone: 'Europe/Berlin'
+});
+
+// Weekly update of the investment firm directory, in a separate process. It uses no FullEnrich credits
+cron.schedule('0 2 * * 0', runFirmDirectorySync, {
   timezone: 'Europe/Berlin'
 });
 server.listen(port, () => {
