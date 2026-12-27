@@ -229,3 +229,48 @@ expire after 48 hours, are stored only as hashes, and do not work for admin
 accounts. Run the `LoginLinkTokens` migration and deploy the backend and
 frontend together. Links in emails sent before this change no longer sign
 users in; they lead to the normal sign-in page.
+
+## Investment firm directory
+
+`InvestmentFirms` lists investment companies worldwide, separately from
+`Companies`. It is built from public registers: ESMA (EU/EEA), AMF, FINMA,
+Companies House, SEC and US states, CVM (Brazil), FSA (Japan), ASIC (Australia),
+Wikidata and `exports/scr/organizationsFile.csv`. It stores firms, not people,
+and uses no FullEnrich credits.
+
+`InvestmentFirmSources` holds what each register says, `InvestmentFirms` the
+combined result. Do not edit `InvestmentFirms` by hand: the next update would
+overwrite it. A firm that leaves all its registers becomes `inactive` and is
+never deleted. `regulated` is false when the firm is only known from an activity
+code or Wikidata.
+
+```bash
+npm run build && npm run migrate
+npm run firms:sync -- --all                 # first import
+npm run firms:sync -- --status              # last update of each register
+npm run firms:sync -- --source=ch_finma     # one register
+npm run firms:sync -- --source=au_asic --file=afs_lic.tsv
+npm run firms:sync -- --custom=sg_mas --file=firms.csv --regulated
+```
+
+A `--custom` file is a complete list: firms missing from the next file with the
+same name are marked as ended. Its columns are `name` and `country`, and
+optionally `id`, `city`, `address`, `website`, `lei` and `types` (`a|b`, see
+`FIRM_TYPES`). Use it for registers without open data, such as India, Singapore,
+Hong Kong and Canada.
+
+The API starts an update every Sunday at 02:00 (Berlin) in a separate,
+low-priority process limited to 512 MB. Large files are read on the first Sunday
+of the month only. Set `FIRM_DIRECTORY_SYNC=off` to turn it off and run
+`npm run firms:sync -- --due` from another machine instead. If a register is
+down, changes format or loses more than 30% of its firms, nothing is written for
+it and the error shows in `--status`. Check it, then add `--force` if the drop
+is real.
+
+The app lists these firms on its "Investment firms" page (beta), through
+`GET /v1/investment-firms?search=&type=&country=&page=`. The page is off by
+default. An admin turns it on for an organization, and so for all its users, on
+the user's admin page (`Organizations.investment_firm`).
+
+The directory tests that need a database run with `FIRM_DIRECTORY_DB_TESTS=1`
+on a local database whose name ends in `_test`.

@@ -18,6 +18,7 @@ import blogRoutes from "./blogRoutes";
 import invitationsRoutes from "./invitationsRoutes";
 import fullenrichRoutes from "./fullenrichRoutes";
 import momentsRoutes from "./momentsRoutes";
+import investmentFirmsRoutes from "./investmentFirmsRoutes";
 
 const indexRoutes = express.Router();
 indexRoutes.get("/", index);
@@ -33,6 +34,7 @@ indexRoutes.use("/blogs", blogRoutes);
 indexRoutes.use("/invitations", invitationsRoutes);
 indexRoutes.use("/fullenrich", fullenrichRoutes);
 indexRoutes.use("/moments", momentsRoutes);
+indexRoutes.use("/investment-firms", investmentFirmsRoutes);
 
 // SECURITY: Admin-only utility endpoints
 indexRoutes.get("/delete-companies", adminAuth, deleteCompanies);

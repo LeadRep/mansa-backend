@@ -9,6 +9,7 @@ import {
   createAdmin,
   updateOrganizationFullenrichModule,
   updateOrganizationMomentsModule,
+  updateOrganizationInvestmentFirm,
 } from "../controllers/adminControllers/users";
 import { listEnrichmentJobs } from "../controllers/adminControllers/enrichmentJobs";
 import { listNewsRuns, startNewsRun } from "../controllers/adminControllers/newsRuns";
@@ -80,6 +81,7 @@ adminRoutes.get("/users/:id", getUserDetails);
 adminRoutes.put("/users/:id", updateUser);
 adminRoutes.put("/users/:userId/preferences", updateCustomerPref);
 adminRoutes.put("/organizations/:organizationId/moments-module", updateOrganizationMomentsModule);
+adminRoutes.put("/organizations/:organizationId/investment-firm", updateOrganizationInvestmentFirm);
 
 // FullEnrich lead enrichment
 adminRoutes.get("/enrichment/jobs", listEnrichmentJobs);

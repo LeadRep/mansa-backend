@@ -60,7 +60,7 @@ export const getUserDetails = async (req: Request, res: Response) => {
         const customerPref = await CustomerPref.findOne({ where: { userId: id } });
         const organization = user.organization_id
             ? await Organizations.findByPk(user.organization_id, {
-                attributes: ["organization_id", "name", "momentsModule"],
+                attributes: ["organization_id", "name", "momentsModule", "investmentFirm"],
             })
             : null;
 
@@ -242,6 +242,33 @@ export const updateOrganizationMomentsModule = async (req: Request, res: Respons
         });
     } catch (error: any) {
         logger.error(error, "Error updating organization Moments module:");
+        sendResponse(res, 500, "Internal server error");
+    }
+};
+
+export const updateOrganizationInvestmentFirm = async (req: Request, res: Response) => {
+    try {
+        const enabled = req.body?.enabled;
+        if (typeof enabled !== "boolean") {
+            sendResponse(res, 400, "enabled must be a boolean");
+            return;
+        }
+
+        const organization = await Organizations.findByPk(req.params.organizationId);
+        if (!organization) {
+            sendResponse(res, 404, "Organization not found");
+            return;
+        }
+
+        await organization.update({ investmentFirm: enabled });
+        sendResponse(res, 200, "Investment firms access updated", {
+            organization: {
+                organization_id: organization.organization_id,
+                investmentFirm: Boolean(organization.investmentFirm),
+            },
+        });
+    } catch (error: any) {
+        logger.error(error, "Error updating organization investment firms access:");
         sendResponse(res, 500, "Internal server error");
     }
 };
