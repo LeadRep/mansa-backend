@@ -47,7 +47,9 @@ test('roles are changed by admins only, never their own or the owner\'s', async 
   assert.equal(member.orgRole, 'admin');
   // The lookup stays inside the organization.
   assert.ok(find.mock.calls.every(({ arguments: [{ where }] }) => where.organization_id === 'o1'));
-  assert.equal((await change('owner')).code, 400);
+  assert.equal((await change('boss')).code, 400);
+  // Only the owner passes on ownership.
+  assert.equal((await change('owner')).code, 403);
   assert.equal((await change('member', 'me')).code, 400);
   member.orgRole = 'owner';
   assert.equal((await change('member')).code, 403);

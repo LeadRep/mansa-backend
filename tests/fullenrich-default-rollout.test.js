@@ -11,6 +11,7 @@ const socket = require('../dist/utils/socket');
 const leadGenLogger = require('../dist/utils/leadGenLogger');
 const { runLeadGeneration } = require('../dist/controllers/leadsController/leadGenSelector');
 const Users = require('../dist/models/Users').default;
+const { database } = require('../dist/configs/database/database');
 const Invitations = require('../dist/models/Invitations').default;
 const password = require('../dist/utils/services/password');
 const deal = require('../dist/controllers/usersControllers/deals/createDeal');
@@ -78,15 +79,17 @@ test('accepting an invitation starts FullEnrich in the background after creating
     email: 'new@example.com',
     organization_id: 'org-1',
     inviter_id: 'inviter-1',
-    ICP: {},
+    ICP: { industry: 'Banking' },
     BP: {},
     territories: [],
     organization: { name: 'Example', plan: 'free' },
-    async update(values) {
-      events.push('accepted');
-      assert.equal(values.status, 'accepted');
-    },
   };
+  t.mock.method(database, 'transaction', async (run) => run({}));
+  t.mock.method(Invitations, 'update', async (values) => {
+    events.push('accepted');
+    assert.equal(values.status, 'accepted');
+    return [1];
+  });
   t.mock.method(Invitations, 'findOne', async () => invitation);
   t.mock.method(Users, 'findOne', async ({ where }) =>
     where.id ? { id: 'inviter-1', role: 'user', orgRole: 'owner', organization_id: 'org-1' } : null);
@@ -117,7 +120,7 @@ test('accepting an invitation starts FullEnrich in the background after creating
   await AcceptInvite({ body: { token: 'token', password: 'password', firstName: 'New', lastName: 'User' } }, response);
   assert.equal(response.statusCode, 200);
   assert.equal(response.body.data.user.password, undefined);
-  assert.deepEqual(events, ['preferences', 'accepted', 'generation']);
+  assert.deepEqual(events, ['accepted', 'preferences', 'generation']);
   assert.equal(search.mock.calls.length, 1);
   finishGeneration(null);
 });

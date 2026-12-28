@@ -16,6 +16,7 @@ import { getGeneralLeads } from "../controllers/adminControllers/leads";
 import { generateLeadsAdmin } from "../controllers/adminControllers/generateLeads";
 import { startAdminSearchContactEnrichment, getAdminSearchContactEnrichment } from "../controllers/fullenrich/searchContactEnrichment";
 import { adminInviteUser } from "../controllers/adminControllers/adminInviteUser";
+import { cancelOnboarding, listOnboardings, resendOnboarding, startOnboarding } from "../controllers/adminControllers/onboardings";
 import { getCompanies } from "../controllers/adminControllers/companies";
 import {
   getMrr,
@@ -79,6 +80,12 @@ adminRoutes.get("/users/:id", getUserDetails);
 adminRoutes.put("/users/:id", updateUser);
 adminRoutes.put("/users/:userId/preferences", updateCustomerPref);
 adminRoutes.put("/organizations/:organizationId/features/:feature", updateOrganizationFeature);
+
+// Customer onboarding
+adminRoutes.get("/onboardings", listOnboardings);
+adminRoutes.post("/onboardings", startOnboarding);
+adminRoutes.post("/onboardings/:id/resend", resendOnboarding);
+adminRoutes.delete("/onboardings/:id", cancelOnboarding);
 
 // FullEnrich lead enrichment
 adminRoutes.get("/enrichment/jobs", listEnrichmentJobs);
