@@ -121,7 +121,7 @@ test('profile updates reset the cursor only when ICP or BP actually changes', as
     fullenrichSearchState: state,
     async update(values) { Object.assign(this, values); },
   };
-  t.mock.method(Users, 'findByPk', async () => ({ subscriptionName: 'paid' }));
+  t.mock.method(Users, 'findByPk', async () => ({ organization: { plan: 'paid' } }));
   t.mock.method(CustomerPref, 'findOne', async () => pref);
   t.mock.method(Leads, 'update', async () => [0]);
   const generate = t.mock.method(selector, 'runLeadGeneration', async () => null);

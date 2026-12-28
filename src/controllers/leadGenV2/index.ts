@@ -17,6 +17,7 @@ import { ApolloPerson } from "./types";
 import { relaxSearchParams } from "./relaxSearchParams";
 import Users from "../../models/Users";
 import { getLeadGenLogger } from "../../utils/leadGenLogger";
+import { organizationPlanInclude, paidPlanOf } from "../../utils/organizationPlan";
 
 const normalizeQueryParams = (value: unknown): unknown => {
   if (Array.isArray(value)) {
@@ -74,7 +75,8 @@ export const leadGenV2 = async (
     await customerPref.save();
 
     const user = await Users.findByPk(userId, {
-      attributes: ["firstName", "lastName", "companyName", "subscriptionName"],
+      attributes: ["firstName", "lastName", "companyName"],
+      include: [organizationPlanInclude],
     });
     const senderProfile = {
       firstName: user?.firstName || null,
@@ -324,7 +326,7 @@ export const leadGenV2 = async (
       return finishWithNoLeads();
     }
 
-    const hasSubscription = Boolean(user?.subscriptionName || customerPref.subscriptionName);
+    const hasSubscription = Boolean(paidPlanOf(user));
     const maxAllowedLeads = hasSubscription ? 20 : 10;
     const currentNewLeadsCount = await Leads.count({
       where: { owner_id: userId, status: LeadStatus.NEW },

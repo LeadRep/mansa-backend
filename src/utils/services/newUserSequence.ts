@@ -9,17 +9,19 @@ import { sequence2 } from "../mails/newUsers/sequence2";
 import { sequence3 } from "../mails/newUsers/sequence3";
 import { Op } from "sequelize";
 import logger from "../../logger";
+import { organizationPlanInclude, paidPlanOf } from "../organizationPlan";
 
 dotenv.config();
 export const newUserSequence = async () => {
   logger.info("Running newUserSequence...");
   try {
     //   if (process.env.ENV === "production") {
-    const unsubscribedUsers = await Users.findAll({
+    const unsubscribedUsers = (await Users.findAll({
       where: {
         subscriptionName: null,
       },
-    });
+      include: [organizationPlanInclude],
+    })).filter((user) => !paidPlanOf(user));
 
     logger.info(`${unsubscribedUsers.length} unsubscribed users found`);
     for (const user of unsubscribedUsers) {

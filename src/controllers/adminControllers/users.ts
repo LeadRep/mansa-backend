@@ -11,6 +11,9 @@ import { Op } from "sequelize";
 import Organizations from "../../models/Organizations";
 import { hashPassword } from "../../utils/services/password";
 import { v4 } from "uuid";
+import { isPaidPlan, paidPlanOf } from "../../utils/organizationPlan";
+import { database } from "../../configs/database/database";
+import moment from "moment";
 
 export const getAllUsers = async (req: Request, res: Response) => {
     try {
@@ -60,12 +63,12 @@ export const getUserDetails = async (req: Request, res: Response) => {
         const customerPref = await CustomerPref.findOne({ where: { userId: id } });
         const organization = user.organization_id
             ? await Organizations.findByPk(user.organization_id, {
-                attributes: ["organization_id", "name", "momentsModule", "investmentFirm"],
+                attributes: ["organization_id", "name", "plan", "momentsModule", "investmentFirm"],
             })
             : null;
 
         sendResponse(res, 200, "User details fetched successfully", {
-            user,
+            user: { ...user.get({ plain: true }), subscriptionName: paidPlanOf({ organization }) },
             customerPref,
             organization,
         });
@@ -85,7 +88,21 @@ export const updateUser = async (req: Request, res: Response) => {
             return;
         }
 
-        await user.update(updates);
+        await database.transaction(async (transaction) => {
+            await user.update(updates, { transaction });
+            // The plan field in the admin form is the plan of the whole organization.
+            if (updates.subscriptionName === undefined) return;
+            const organization = await Organizations.findByPk(user.organization_id, { transaction });
+            if (!organization) return;
+            const plan = isPaidPlan(updates.subscriptionName) ? updates.subscriptionName.trim() : "free";
+            if (plan === organization.plan) return;
+            await organization.update({
+                plan,
+                nextRefresh: isPaidPlan(plan)
+                    ? organization.nextRefresh ?? moment().add(1, "month").startOf("day").toDate()
+                    : null,
+            }, { transaction });
+        });
         sendResponse(res, 200, "User updated successfully", user);
     } catch (error: any) {
         logger.error(error, "Error in updateUser:");

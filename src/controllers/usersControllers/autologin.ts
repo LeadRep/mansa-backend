@@ -5,6 +5,7 @@ import { generateRefreshToken, generateToken } from "../../utils/services/token"
 import logger from "../../logger";
 import Organizations from "../../models/Organizations";
 import { consumeLoginToken } from "../../utils/services/loginLink";
+import { paidPlanOf } from "../../utils/organizationPlan";
 
 export const autologin = async (request: Request, response: Response) => {
   try {
@@ -19,7 +20,7 @@ export const autologin = async (request: Request, response: Response) => {
         {
           model: Organizations,
           as: "organization",
-          attributes: ["organization_id", "name", "imModule", "basicModules", "demoAccount", "shareLeads", "fullenrichModule", "momentsModule", "investmentFirm"],
+          attributes: ["organization_id", "name", "plan", "imModule", "basicModules", "demoAccount", "shareLeads", "fullenrichModule", "momentsModule", "investmentFirm"],
 
           required: false,
         },
@@ -38,6 +39,7 @@ export const autologin = async (request: Request, response: Response) => {
     const userResponse = {
       ...plainUser,
       password: undefined,
+      subscriptionName: paidPlanOf(plainUser),
       imModule: Boolean(plainUser?.organization?.imModule ?? plainUser?.imModule),
     };
 

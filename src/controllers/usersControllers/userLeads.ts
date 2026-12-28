@@ -6,6 +6,7 @@ import { CustomerPref, LeadsGenerationStatus } from "../../models/CustomerPref";
 import logger from "../../logger";
 import { runLeadGeneration } from "../leadsController/leadGenSelector";
 import { serializeLeadContactsForUser } from "../../utils/revealedLeadContacts";
+import { organizationPlanInclude, paidPlanOf } from "../../utils/organizationPlan";
 
 // Tracks users whose FAILED generation has already been auto-retried, so a
 // persistently failing run is retried at most once per failure episode rather
@@ -16,7 +17,10 @@ export const userLeads = async (req: Request, res: Response) => {
   const userId = req.user?.id;
   try {
     const expand = String(req.query?.expand ?? "").toLowerCase() === "true";
-    const user = await Users.findOne({ where: { id: userId } });
+    const user = await Users.findOne({
+      where: { id: userId },
+      include: [organizationPlanInclude],
+    });
     const customer = await CustomerPref.findOne({ where: { userId } });
 
     if (!user) {
@@ -27,9 +31,7 @@ export const userLeads = async (req: Request, res: Response) => {
       where: { owner_id: userId, status: LeadStatus.NEW },
       order: [["createdAt", "DESC"]],
     });
-    const hasSubscription = Boolean(
-      user.subscriptionName || customer?.subscriptionName
-    );
+    const hasSubscription = Boolean(paidPlanOf(user));
     const generationStatus = customer?.leadsGenerationStatus;
     const maxLeads = hasSubscription ? 20 : 10;
 

@@ -6,6 +6,7 @@ import Users from "../../models/Users";
 import { Leads, LeadStatus } from "../../models/Leads";
 import logger from "../../logger";
 import { runLeadGeneration } from "../leadsController/leadGenSelector";
+import { organizationPlanInclude, paidPlanOf } from "../../utils/organizationPlan";
 
 export const refreshLeads = async (request: JwtPayload, response: Response) => {
   const userId = request.user.id;
@@ -25,10 +26,8 @@ export const refreshLeads = async (request: JwtPayload, response: Response) => {
       return;
     }
 
-    const user = await Users.findByPk(userId);
-    const hasSubscription = Boolean(
-      user?.subscriptionName || customer?.subscriptionName
-    );
+    const user = await Users.findByPk(userId, { include: [organizationPlanInclude] });
+    const hasSubscription = Boolean(paidPlanOf(user));
     if (!skipLimit && !hasSubscription) {
       sendResponse(
         response,
@@ -44,8 +43,9 @@ export const refreshLeads = async (request: JwtPayload, response: Response) => {
     if (currentRefreshAllowance < 1) {
       let msg =
         "You have used up your number of refresh for this month. Please upgrade your subscription to continue generating leads.";
-      if (customer.nextRefresh && new Date(customer.nextRefresh) > new Date()) {
-        const formattedDate = new Date(customer.nextRefresh).toLocaleString(
+      const nextRefresh = user?.organization?.nextRefresh;
+      if (nextRefresh && new Date(nextRefresh) > new Date()) {
+        const formattedDate = new Date(nextRefresh).toLocaleString(
           "en-US",
           {
             weekday: "long",

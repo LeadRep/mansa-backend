@@ -10,6 +10,7 @@ import { verifyGoogleToken } from "../../utils/services/verifyGoogleToken";
 import { verifyMicrosoftToken } from "../../utils/services/verifyMicrosoftToken";
 import logger from "../../logger";
 import Organizations from "../../models/Organizations";
+import { paidPlanOf } from "../../utils/organizationPlan";
 
 export const loginUser = async (request: Request, response: Response) => {
   try {
@@ -35,7 +36,7 @@ export const loginUser = async (request: Request, response: Response) => {
         {
           model: Organizations,
           as: "organization",
-attributes: ["organization_id", "name", "imModule", "basicModules", "demoAccount", "shareLeads", "fullenrichModule", "momentsModule", "investmentFirm"],
+attributes: ["organization_id", "name", "plan", "imModule", "basicModules", "demoAccount", "shareLeads", "fullenrichModule", "momentsModule", "investmentFirm"],
 
           required: false,
         },
@@ -62,6 +63,7 @@ attributes: ["organization_id", "name", "imModule", "basicModules", "demoAccount
     const userResponse = {
       ...plainUser,
       password: undefined,
+      subscriptionName: paidPlanOf(plainUser),
       // Keep a flattened fallback for older frontend checks.
       imModule: Boolean(plainUser?.organization?.imModule ?? plainUser?.imModule),
     };

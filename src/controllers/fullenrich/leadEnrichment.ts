@@ -18,6 +18,7 @@ import {
 import { getFullenrichManagedLeadIdSet } from "../../utils/revealedLeadContacts";
 import sendResponse from "../../utils/http/sendResponse";
 import { requireFullenrich } from "./fullenrichController";
+import { paidPlanOf } from "../../utils/organizationPlan";
 
 const PROVIDER_FIELDS = { email: "contact.work_emails", phone: "contact.phones" } as const;
 type Field = keyof typeof PROVIDER_FIELDS;
@@ -83,15 +84,12 @@ export const releaseFullenrichResults = async (request: Request, response: Respo
   const organizationId = gate.organization.organization_id;
 
   try {
-    const [user, customerPref] = await Promise.all([
-      Users.findByPk(gate.userId, { attributes: ["subscriptionName"] }),
-      CustomerPref.findOne({ where: { userId: gate.userId } }),
-    ]);
+    const customerPref = await CustomerPref.findOne({ where: { userId: gate.userId } });
     const currentLeads = await Leads.findAll({
       attributes: ["id", "email", "phone"],
       where: { owner_id: gate.userId, status: LeadStatus.NEW },
       order: [["createdAt", "DESC"]],
-      limit: user?.subscriptionName || customerPref?.subscriptionName ? 20 : 10,
+      limit: paidPlanOf(gate) ? 20 : 10,
     });
     const leadById = new Map(currentLeads.map((lead) => [lead.id, lead]));
     if (leadIds.some((leadId) => !leadById.has(leadId))) {
