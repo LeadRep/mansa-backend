@@ -3,7 +3,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const Companies = require('../dist/models/Companies').default;
-const moduleGate = require('../dist/utils/fullenrichModule');
 const { fullenrichService } = require('../dist/utils/http/services/fullenrichService');
 const { searchFullenrichCompanies } = require('../dist/controllers/fullenrich/fullenrichCompanySearch');
 const { searchCompanyPeople } = require('../dist/controllers/usersControllers/companyPeople');
@@ -36,7 +35,6 @@ test('company discovery maps provider filters and persists provider identity', a
 });
 
 test('company people search uses provider company identity and supported filters', async (t) => {
-  t.mock.method(moduleGate, 'isFullenrichEnabledForUser', async () => true);
   t.mock.method(Companies, 'findByPk', async () => ({ fullenrich_id: 'company-fe-id' }));
   const search = t.mock.method(fullenrichService, 'searchPeople', async () => ({ data: {
     people: [{ id: 'person-1', first_name: 'First', employment: { current: { company: { name: 'Example' } } } }],
@@ -44,7 +42,7 @@ test('company people search uses provider company identity and supported filters
   } }));
   const res = response();
   await searchCompanyPeople({
-    user: { id: 'user-1' }, params: { companyId: 'company-1' },
+    user: { id: 'user-1' }, organization: { organization_id: 'org-1', plan: 'free', features: new Set(['fullenrich']) }, params: { companyId: 'company-1' },
     query: { seniority: 'director', department: 'Sales' },
   }, res);
   assert.equal(res.statusCode, 200);

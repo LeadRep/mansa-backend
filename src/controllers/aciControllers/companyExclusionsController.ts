@@ -1,6 +1,5 @@
 import { Request, Response } from "express";
 import { Op } from "sequelize";
-import Users from "../../models/Users";
 import ACICompanies from "../../models/ACICompanies";
 import ACICompanyExclusions from "../../models/ACICompanyExclusions";
 import sendResponse from "../../utils/http/sendResponse";
@@ -19,25 +18,8 @@ const isValidUuid = (value: unknown): value is string => {
   return typeof value === "string" && UUID_REGEX.test(value.trim());
 };
 
-const getUserFromRequest = async (req: Request, res: Response) => {
-  const userId = req.user?.id;
-  const user = await Users.findOne({ where: { id: userId } });
-
-  if (!user) {
-    sendResponse(res, 401, "User not found");
-    return null;
-  }
-
-  return user;
-};
-
 export const excludeAciCompany = async (req: Request, res: Response) => {
   try {
-    const user = await getUserFromRequest(req, res);
-    if (!user) {
-      return;
-    }
-
     const companyId =
       typeof req.body?.companyId === "string" ? req.body.companyId.trim() : "";
 
@@ -54,13 +36,13 @@ export const excludeAciCompany = async (req: Request, res: Response) => {
 
     const [exclusion, created] = await ACICompanyExclusions.findOrCreate({
       where: {
-        organizationId: user.organization_id,
+        organizationId: req.organization!.organization_id,
         companyId,
       },
       defaults: {
-        organizationId: user.organization_id,
+        organizationId: req.organization!.organization_id,
         companyId,
-        excludedByUserId: user.id,
+        excludedByUserId: req.user!.id,
       },
     });
 
@@ -87,11 +69,6 @@ export const excludeAciCompany = async (req: Request, res: Response) => {
 
 export const includeAciCompany = async (req: Request, res: Response) => {
   try {
-    const user = await getUserFromRequest(req, res);
-    if (!user) {
-      return;
-    }
-
     const companyId =
       typeof req.params.companyId === "string" ? req.params.companyId.trim() : "";
 
@@ -102,7 +79,7 @@ export const includeAciCompany = async (req: Request, res: Response) => {
 
     const deletedCount = await ACICompanyExclusions.destroy({
       where: {
-        organizationId: user.organization_id,
+        organizationId: req.organization!.organization_id,
         companyId,
       },
     });
@@ -130,11 +107,6 @@ export const includeAciCompany = async (req: Request, res: Response) => {
 
 export const listExcludedAciCompanies = async (req: Request, res: Response) => {
   try {
-    const user = await getUserFromRequest(req, res);
-    if (!user) {
-      return;
-    }
-
     const pageParam =
       typeof req.query.page === "string"
         ? Number.parseInt(req.query.page, 10)
@@ -165,7 +137,7 @@ export const listExcludedAciCompanies = async (req: Request, res: Response) => {
 
     const { rows, count } = await ACICompanyExclusions.findAndCountAll({
       where: {
-        organizationId: user.organization_id,
+        organizationId: req.organization!.organization_id,
       },
       include: [
         {
@@ -223,11 +195,6 @@ export const listExcludedAciCompanies = async (req: Request, res: Response) => {
 
 export const searchAciCompanies = async (req: Request, res: Response) => {
   try {
-    const user = await getUserFromRequest(req, res);
-    if (!user) {
-      return;
-    }
-
     const pageParam =
       typeof req.query.page === "string"
         ? Number.parseInt(req.query.page, 10)

@@ -46,7 +46,7 @@ const getJobFieldStatus = (job: FullenrichEnrichmentJob, leadId: string, field: 
 };
 
 export const getEnrichmentOptions = async (request: Request, response: Response) => {
-  const gate = await requireFullenrich(request, response);
+  const gate = requireFullenrich(request);
   if (!gate.ok) return sendResponse(response, gate.status, gate.message);
   return sendResponse(response, 200, "Enrichment options fetched", {
     fields: isFullenrichPhoneEnrichmentDisabled() ? ["email"] : ["email", "phone"],
@@ -60,7 +60,7 @@ export const getEnrichmentOptions = async (request: Request, response: Response)
  * FullEnrich; the others are shown as soon as they are known.
  */
 export const releaseFullenrichResults = async (request: Request, response: Response) => {
-  const gate = await requireFullenrich(request, response);
+  const gate = requireFullenrich(request);
   if (!gate.ok) return sendResponse(response, gate.status, gate.message);
 
   const rawLeadIds: unknown = request.body?.leadIds;

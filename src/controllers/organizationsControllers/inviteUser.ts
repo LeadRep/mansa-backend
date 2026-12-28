@@ -139,16 +139,6 @@ export const inviteUser = async (request: Request, response: Response) => {
             return sendResponse(response, 400, "Organization not found");
         }
 
-        // Check if caller is owner or admin
-        const membership = await Users.findOne({
-            where: { id: userId, organization_id, orgRole: ["owner", "admin"] }
-        });
-        logger.debug(userId, organization_id, membership, organization.name, email, "membership");
-        logger.debug(membership);
-        if (!membership) {
-            return sendResponse(response, 403, "Only organization owners or admins can invite users");
-        }
-
         const inviterPref = await CustomerPref.findOne({
           where: {
             userId: userId

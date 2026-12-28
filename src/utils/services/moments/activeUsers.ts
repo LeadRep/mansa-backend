@@ -1,6 +1,7 @@
 import { Op } from "sequelize";
 import Organizations from "../../../models/Organizations";
 import Users from "../../../models/Users";
+import { featureRowsInclude, featuresOf } from "../../organizationFeatures";
 
 export const ACTIVE_USER_DAYS = 14;
 
@@ -9,9 +10,11 @@ export const ACTIVE_USER_DAYS = 14;
  * and in an organization where Moments is on.
  */
 export const findActiveMomentUsers = async (): Promise<Users[]> => {
-  const organizations = await Organizations.findAll({
-    where: { momentsModule: true, fullenrichModule: true },
-    attributes: ["organization_id"],
+  const organizations = (
+    await Organizations.findAll({ attributes: ["organization_id"], include: [featureRowsInclude] })
+  ).filter((organization) => {
+    const features = featuresOf(organization);
+    return features.has("moments") && features.has("fullenrich");
   });
   const users: Users[] = [];
   for (const { organization_id } of organizations) {

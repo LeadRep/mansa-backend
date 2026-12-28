@@ -8,7 +8,6 @@ const Users = require('../dist/models/Users').default;
 const { CustomerPref } = require('../dist/models/CustomerPref');
 const { Leads } = require('../dist/models/Leads');
 const Job = require('../dist/models/FullenrichEnrichmentJob').default;
-const fullenrichModule = require('../dist/utils/fullenrichModule');
 const releaseUtils = require('../dist/utils/fullenrichRelease');
 const ingestion = require('../dist/utils/fullenrichIngestion');
 const { getEnrichmentOptions, releaseFullenrichResults } = require('../dist/controllers/fullenrich/leadEnrichment');
@@ -45,8 +44,6 @@ function phoneSetting(t, value) {
 /** Jobs are listed newest first, as the query returns them. */
 function setup(t, { jobs = [], status = 'completed', foreignJobs = [], ready = [], leads = ['lead-1', 'lead-2', 'legacy'] } = {}) {
   phoneSetting(t, 'false');
-  t.mock.method(fullenrichModule, 'isFullenrichEnabledForUser', async () => true);
-  t.mock.method(fullenrichModule, 'getUserFullenrichOrganization', async () => ({ organization_id: 'org-1' }));
   t.mock.method(Users, 'findByPk', async () => ({}));
   t.mock.method(CustomerPref, 'findOne', async () => ({ leadsGenerationStatus: status }));
   t.mock.method(Leads, 'findAll', async ({ attributes, where }) => {
@@ -65,7 +62,7 @@ function setup(t, { jobs = [], status = 'completed', foreignJobs = [], ready = [
   const start = t.mock.method(ingestion, 'startPendingFullenrichJob', async () => true);
   const send = async (leadIds, fields) => {
     const res = response();
-    await releaseFullenrichResults({ user: { id: 'user-1' }, body: { leadIds, ...(fields ? { fields } : {}) } }, res);
+    await releaseFullenrichResults({ user: { id: 'user-1' }, organization: { organization_id: 'org-1', plan: 'free', features: new Set(['fullenrich']) }, body: { leadIds, ...(fields ? { fields } : {}) } }, res);
     return res;
   };
   const sent = () => (create.mock.calls[0]?.arguments[0].request_payload.data || [])
@@ -172,7 +169,7 @@ test('phone search follows its switch', async (t) => {
   const { create, send } = setup(t, { jobs: [makeJob('j1', 'lead-1', 'NOT_STARTED')] });
   const options = async () => {
     const res = response();
-    await getEnrichmentOptions({ user: { id: 'user-1' } }, res);
+    await getEnrichmentOptions({ user: { id: 'user-1' }, organization: { organization_id: 'org-1', plan: 'free', features: new Set(['fullenrich']) } }, res);
     return res.body.data;
   };
   assert.deepEqual(await options(), { fields: ['email', 'phone'], credits: { email: 1, phone: 10 } });

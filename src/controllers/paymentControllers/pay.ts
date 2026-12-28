@@ -15,6 +15,7 @@ import { database } from "../../configs/database/database";
 import { Op } from "sequelize";
 import Organizations from "../../models/Organizations";
 import { isProdEnv } from "../../utils/env";
+import { organizationContextInclude, organizationForClient } from "../../utils/organizationContext";
 
 dotenv.config();
 const stripe = require("stripe")(process.env.STRIPE_SECRET_KEY);
@@ -155,14 +156,16 @@ export const payment = async (request: JwtPayload, response: Response) => {
 const paidUser = async (userId: string) => {
   const user = await Users.findOne({
     where: { id: userId },
-    include: [{ model: Organizations, as: "organization", required: false }],
+    include: [organizationContextInclude],
   });
   const plainUser = user?.get({ plain: true }) as any;
+  const organization = organizationForClient(plainUser);
   return {
     ...plainUser,
     password: undefined,
     subscriptionName: paidPlanOf(plainUser),
-    imModule: Boolean(plainUser?.organization?.imModule),
+    organization,
+    imModule: Boolean(organization?.imModule),
   };
 };
 

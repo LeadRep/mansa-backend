@@ -10,12 +10,12 @@ import {
 } from "../controllers/momentsControllers/momentActions";
 import { addMomentFirms, getMomentFirms, removeMomentFirm } from "../controllers/momentsControllers/momentFirms";
 import { findNewsPeople, getFirmNews, restoreFirmNews, skipFirmNews } from "../controllers/momentsControllers/firmNews";
-import { requireMomentsModule } from "../middlewares/requireMomentsModule";
+import { requireFeature } from "../middlewares/organizationAccess";
 import { userAuth } from "../middlewares/userAuth";
 
 const momentsRoutes = express.Router();
 
-momentsRoutes.use(userAuth, requireMomentsModule);
+momentsRoutes.use(userAuth, requireFeature("moments"));
 momentsRoutes.get("/", getMoments);
 momentsRoutes.put("/settings", updateMomentSettings);
 momentsRoutes.get("/firms", getMomentFirms);

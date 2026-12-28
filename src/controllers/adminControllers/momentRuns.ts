@@ -14,6 +14,7 @@ import {
   startScanInBackground,
   STALE_RUN_MS,
 } from "../../utils/services/moments/scanMoments";
+import { loadOrganizationContext } from "../../utils/organizationContext";
 
 const PAGE_SIZE = 25;
 const STATUSES: MomentRunStatus[] = ["running", "completed", "skipped", "failed"];
@@ -97,14 +98,14 @@ export const getMomentScanInfo = async (request: Request, response: Response) =>
       return;
     }
     const [organization, used, setting] = await Promise.all([
-      Organizations.findByPk(user.organization_id, { attributes: ["name", "momentsModule", "fullenrichModule"] }),
+      loadOrganizationContext(user.id),
       creditsUsedThisMonth(user.organization_id),
       MomentSetting.findByPk(user.id, { attributes: ["last_brief_at"] }),
     ]);
     sendResponse(response, 200, "Scan information retrieved", {
       user: { id: user.id, name: nameOf(user), email: user.email, last_seen: user.lastSeen },
       organization_name: organization?.name ?? null,
-      enabled: Boolean(organization?.momentsModule && organization.fullenrichModule),
+      enabled: Boolean(organization?.features.has("moments") && organization.features.has("fullenrich")),
       credits_used: used,
       credit_cap: getMonthlyCreditCap(),
       credits_per_person: CREDITS_PER_PERSON,

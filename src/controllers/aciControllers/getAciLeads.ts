@@ -7,7 +7,6 @@ import {
 } from "../../models/ACILeads";
 import logger from "../../logger";
 import {normalizeLead, PlainLead} from "./utils";
-import Users from "../../models/Users";
 import ACICompanies, {ACICompaniesAttributes} from "../../models/ACICompanies";
 
 const DEFAULT_PAGE = 1;
@@ -265,12 +264,7 @@ const buildFilters = (
 
 export const getAciLeads = async (req: Request, res: Response) => {
     try {
-      const userId = req.user?.id;
-      const user = await Users.findOne({ where: { id: userId } });
-      if(!user) {
-        sendResponse(res, 401, "User not found");
-        return;
-      }
+      const organizationId = req.organization!.organization_id;
 
       const pageParam =
         typeof req.query.page === "string"
@@ -299,7 +293,7 @@ export const getAciLeads = async (req: Request, res: Response) => {
         const allocationFocus = parseListParam(req.query.allocationFocus);
 
 
-    const where = buildFilters(search, titles, countries, leadCountries, segments, allocationFocus, tags, lock, user.organization_id);
+    const where = buildFilters(search, titles, countries, leadCountries, segments, allocationFocus, tags, lock, organizationId);
 
       const {rows, count} = await ACILeads.findAndCountAll({
         where,
@@ -320,7 +314,7 @@ export const getAciLeads = async (req: Request, res: Response) => {
           //     '$ACILeads.id$': { [Op.col]: 'LeadExports.lead_id' }
           //   },
           //   where: {
-          //     exported_for_organization_id: user.organization_id
+          //     exported_for_organization_id: organizationId
           //   }
           // }
         ],
@@ -330,7 +324,7 @@ export const getAciLeads = async (req: Request, res: Response) => {
                 (ACILeads.sequelize as any).literal(`
                             EXISTS (SELECT 1 FROM "LeadExports" le
                                     WHERE le.lead_id = "aci_leads".id
-                                      AND le.exported_for_organization_id = ${(ACILeads.sequelize as any).escape(user.organization_id)})
+                                      AND le.exported_for_organization_id = ${(ACILeads.sequelize as any).escape(organizationId)})
                         `),
                 'exportedForOrganization'
               ]

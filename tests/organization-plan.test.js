@@ -24,8 +24,6 @@ const Payment = require('../dist/models/Payments').default;
 const NewUsersSequence = require('../dist/models/NewUsersSequence').default;
 const selector = require('../dist/controllers/leadsController/leadGenSelector');
 const { isPaidPlan, paidPlanOf } = require('../dist/utils/organizationPlan');
-const { requireImModule } = require('../dist/middlewares/requireImModule');
-const aciRoutes = require('../dist/routes/aciRoutes').default;
 const { updateUser } = require('../dist/controllers/adminControllers/users');
 
 const reply = () => ({ status(code) { this.code = code; return this; }, json(body) { this.body = body; return this; } });
@@ -119,28 +117,6 @@ test('the monthly refresh runs for paid organizations whose subscription is acti
   await customerPreferenceAllowanceRefresh();
   assert.deepEqual(refreshed, ['active', 'by-admin']);
   assert.deepEqual(grant.mock.calls.map(({ arguments: [, { replacements }] }) => replacements.allowance), [1600, 100]);
-});
-
-test('institutional leads need the module on every route', async (t) => {
-  const env = process.env.APP_ENV;
-  process.env.APP_ENV = 'production';
-  t.after(() => { if (env === undefined) delete process.env.APP_ENV; else process.env.APP_ENV = env; });
-  let imModule = false;
-  t.mock.method(Users, 'findByPk', async () => ({ organization_id: 'o1' }));
-  t.mock.method(Organizations, 'findByPk', async () => ({ imModule }));
-  const run = async () => {
-    const response = reply();
-    let passed = false;
-    await requireImModule({ user: { id: 'me' } }, response, () => { passed = true; });
-    return passed || response.code;
-  };
-  assert.equal(await run(), 403);
-  imModule = true;
-  assert.equal(await run(), true);
-
-  const routes = aciRoutes.stack.filter((layer) => layer.route);
-  assert.equal(routes.length, 10);
-  for (const { route } of routes) assert.equal(route.stack[1].handle, requireImModule, route.path);
 });
 
 test('changing the plan in the admin form changes the organization', async (t) => {

@@ -4,7 +4,6 @@ import crypto from "crypto";
 import { Op } from "sequelize";
 import sendResponse from "../../utils/http/sendResponse";
 import logger from "../../logger";
-import { isFullenrichEnabledForUser, getUserFullenrichOrganization } from "../../utils/fullenrichModule";
 import { fullenrichService } from "../../utils/http/services/fullenrichService";
 import FullenrichEnrichmentJob from "../../models/FullenrichEnrichmentJob";
 import FullenrichApiTrace from "../../models/FullenrichApiTrace";
@@ -156,24 +155,19 @@ export const getFullenrichFilterValues = async (_request: Request, response: Res
     companyTypes: FULLENRICH_COMPANY_TYPES,
   });
 
-export const requireFullenrich = async (request: Request, response: Response) => {
+export const requireFullenrich = (request: Request) => {
   const userId = request.user?.id;
   if (!userId) return { ok: false as const, status: 401, message: "Unauthorized" };
 
-  const enabled = await isFullenrichEnabledForUser(userId);
-  if (!enabled) {
+  const organization = request.organization;
+  if (!organization?.features.has("fullenrich")) {
     return { ok: false as const, status: 403, message: "Fullenrich is not enabled for this organization" };
-  }
-
-  const organization = await getUserFullenrichOrganization(userId);
-  if (!organization?.organization_id) {
-    return { ok: false as const, status: 404, message: "Organization not found" };
   }
   return { ok: true as const, userId, organization };
 };
 
 export const getFullenrichCredits = async (request: Request, response: Response) => {
-  const gate = await requireFullenrich(request, response);
+  const gate = requireFullenrich(request);
   if (!gate.ok) return sendResponse(response, gate.status, gate.message);
 
   try {
@@ -186,7 +180,7 @@ export const getFullenrichCredits = async (request: Request, response: Response)
 };
 
 export const searchFullenrichPeople = async (request: Request, response: Response) => {
-  const gate = await requireFullenrich(request, response);
+  const gate = requireFullenrich(request);
   if (!gate.ok) return sendResponse(response, gate.status, gate.message);
 
   try {
@@ -207,7 +201,7 @@ export const searchFullenrichPeople = async (request: Request, response: Respons
 };
 
 export const startFullenrichBulkEnrichment = async (request: Request, response: Response) => {
-  const gate = await requireFullenrich(request, response);
+  const gate = requireFullenrich(request);
   if (!gate.ok) return sendResponse(response, gate.status, gate.message);
 
   try {
@@ -269,7 +263,7 @@ export const startFullenrichBulkEnrichment = async (request: Request, response: 
 };
 
 export const getFullenrichEnrichment = async (request: Request, response: Response) => {
-  const gate = await requireFullenrich(request, response);
+  const gate = requireFullenrich(request);
   if (!gate.ok) return sendResponse(response, gate.status, gate.message);
 
   try {
@@ -299,7 +293,7 @@ export const getFullenrichEnrichment = async (request: Request, response: Respon
 };
 
 export const getFullenrichJob = async (request: Request, response: Response) => {
-  const gate = await requireFullenrich(request, response);
+  const gate = requireFullenrich(request);
   if (!gate.ok) return sendResponse(response, gate.status, gate.message);
 
   try {
@@ -389,7 +383,7 @@ export const getFullenrichJob = async (request: Request, response: Response) => 
 };
 
 export const getFullenrichJobsForLeads = async (request: Request, response: Response) => {
-  const gate = await requireFullenrich(request, response);
+  const gate = requireFullenrich(request);
   if (!gate.ok) return sendResponse(response, gate.status, gate.message);
 
   const rawLeadIds = request.query.leadIds;

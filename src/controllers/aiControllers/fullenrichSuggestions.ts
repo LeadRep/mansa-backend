@@ -1,6 +1,5 @@
 import { Request, Response } from "express";
 import logger from "../../logger";
-import { isFullenrichEnabledForUser } from "../../utils/fullenrichModule";
 import { generateFullenrichAiSuggestions } from "../../utils/fullenrichAiSuggestions";
 import sendResponse from "../../utils/http/sendResponse";
 
@@ -15,7 +14,7 @@ export const fullenrichSuggestions = async (request: Request, response: Response
   }
 
   try {
-    if (!(await isFullenrichEnabledForUser(userId))) {
+    if (!request.organization?.features.has("fullenrich")) {
       return sendResponse(response, 403, "FullEnrich is not enabled for this organization");
     }
     const suggestions = await generateFullenrichAiSuggestions(ICP, BP);

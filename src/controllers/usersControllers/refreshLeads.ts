@@ -2,11 +2,10 @@ import { Response } from "express";
 import { JwtPayload } from "jsonwebtoken";
 import sendResponse from "../../utils/http/sendResponse";
 import { CustomerPref, LeadsGenerationStatus } from "../../models/CustomerPref";
-import Users from "../../models/Users";
 import { Leads, LeadStatus } from "../../models/Leads";
 import logger from "../../logger";
 import { runLeadGeneration } from "../leadsController/leadGenSelector";
-import { organizationPlanInclude, paidPlanOf } from "../../utils/organizationPlan";
+import { paidPlanOf } from "../../utils/organizationPlan";
 
 export const refreshLeads = async (request: JwtPayload, response: Response) => {
   const userId = request.user.id;
@@ -26,8 +25,7 @@ export const refreshLeads = async (request: JwtPayload, response: Response) => {
       return;
     }
 
-    const user = await Users.findByPk(userId, { include: [organizationPlanInclude] });
-    const hasSubscription = Boolean(paidPlanOf(user));
+    const hasSubscription = Boolean(paidPlanOf(request));
     if (!skipLimit && !hasSubscription) {
       sendResponse(
         response,
@@ -43,7 +41,7 @@ export const refreshLeads = async (request: JwtPayload, response: Response) => {
     if (currentRefreshAllowance < 1) {
       let msg =
         "You have used up your number of refresh for this month. Please upgrade your subscription to continue generating leads.";
-      const nextRefresh = user?.organization?.nextRefresh;
+      const nextRefresh = request.organization?.nextRefresh;
       if (nextRefresh && new Date(nextRefresh) > new Date()) {
         const formattedDate = new Date(nextRefresh).toLocaleString(
           "en-US",

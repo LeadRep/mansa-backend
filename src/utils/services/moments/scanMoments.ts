@@ -4,13 +4,12 @@ import logger from "../../../logger";
 import { CustomerPref } from "../../../models/CustomerPref";
 import Moment from "../../../models/Moment";
 import MomentRun, { MomentRunTrigger } from "../../../models/MomentRun";
-import Organizations from "../../../models/Organizations";
-import Users from "../../../models/Users";
 import { fullenrichService } from "../../http/services/fullenrichService";
 import { findActiveMomentUsers } from "./activeUsers";
 import { DetectedMove, detectMove } from "./detectMove";
 import { draftNewestMoments } from "./draftMessage";
 import { getMomentView } from "./view";
+import { loadOrganizationContext } from "../../organizationContext";
 
 export const CREDITS_PER_PERSON = 0.25;
 const DEFAULT_MONTHLY_CREDIT_CAP = 25;
@@ -104,12 +103,11 @@ export const scanMomentsForUser = async (
   maxPeople = DEFAULT_MAX_PEOPLE,
   { trigger = "scheduled", startedBy = null, onStart }: MomentScanOptions = {}
 ): Promise<MomentScanResult> => {
-  const user = await Users.findByPk(userId, { attributes: ["id", "organization_id"] });
-  const organizationId = user?.organization_id;
-  const organization = organizationId ? await Organizations.findByPk(organizationId) : null;
-  if (!organizationId || !organization?.momentsModule || !organization.fullenrichModule) {
+  const organization = await loadOrganizationContext(userId);
+  if (!organization?.features.has("moments") || !organization.features.has("fullenrich")) {
     return result("skipped", "disabled");
   }
+  const organizationId = organization.organization_id;
 
   const source = { trigger, started_by: startedBy };
   // Recorded, so admins can see why an active user gets no moves.

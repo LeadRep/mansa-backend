@@ -9,7 +9,6 @@ import ContactSearchEnrichmentJob, {
 } from "../../models/ContactSearchEnrichmentJob";
 import logger from "../../logger";
 import sendResponse from "../../utils/http/sendResponse";
-import { isFullenrichEnabledForUser } from "../../utils/fullenrichModule";
 import { fullenrichService } from "../../utils/http/services/fullenrichService";
 import { extractFullenrichContactValues } from "../../utils/fullenrichContactValues";
 import { failedJobStatuses, successfulJobStatuses } from "../../utils/fullenrichRelease";
@@ -56,7 +55,7 @@ const start = (requireModule: boolean) => async (request: Request, response: Res
   const scope = requireModule ? "user" : "admin";
   try {
     if (!userId) return sendResponse(response, 401, "Authentication required");
-    if (requireModule && !(await isFullenrichEnabledForUser(userId))) {
+    if (requireModule && !request.organization?.features.has("fullenrich")) {
       return sendResponse(response, 403, "FullEnrich is not enabled for this organization");
     }
     const requestId = request.body?.requestId;
@@ -111,7 +110,7 @@ const getJob = (requireModule: boolean) => async (request: Request, response: Re
   const scope = requireModule ? "user" : "admin";
   try {
     if (!userId) return sendResponse(response, 401, "Authentication required");
-    if (requireModule && !(await isFullenrichEnabledForUser(userId))) {
+    if (requireModule && !request.organization?.features.has("fullenrich")) {
       return sendResponse(response, 403, "FullEnrich is not enabled for this organization");
     }
     const job = await ContactSearchEnrichmentJob.findOne({ where: { id: request.params.jobId, user_id: userId, scope } });
