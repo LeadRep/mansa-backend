@@ -1,4 +1,5 @@
 import express from "express";
+import { updateOrganizationFeature } from "../controllers/adminControllers/organizations";
 import { adminAuth } from "../middlewares/adminAuth";
 import { adminBootstrap } from "../middlewares/adminBootstrap";
 import {
@@ -7,9 +8,6 @@ import {
   updateUser,
   updateCustomerPref,
   createAdmin,
-  updateOrganizationFullenrichModule,
-  updateOrganizationMomentsModule,
-  updateOrganizationInvestmentFirm,
 } from "../controllers/adminControllers/users";
 import { listEnrichmentJobs } from "../controllers/adminControllers/enrichmentJobs";
 import { listNewsRuns, startNewsRun } from "../controllers/adminControllers/newsRuns";
@@ -80,8 +78,7 @@ adminRoutes.get("/users", getAllUsers);
 adminRoutes.get("/users/:id", getUserDetails);
 adminRoutes.put("/users/:id", updateUser);
 adminRoutes.put("/users/:userId/preferences", updateCustomerPref);
-adminRoutes.put("/organizations/:organizationId/moments-module", updateOrganizationMomentsModule);
-adminRoutes.put("/organizations/:organizationId/investment-firm", updateOrganizationInvestmentFirm);
+adminRoutes.put("/organizations/:organizationId/features/:feature", updateOrganizationFeature);
 
 // FullEnrich lead enrichment
 adminRoutes.get("/enrichment/jobs", listEnrichmentJobs);

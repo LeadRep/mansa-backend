@@ -4,7 +4,6 @@ import { isDeepStrictEqual } from "util";
 import { JwtPayload } from "jsonwebtoken";
 import sendResponse from "../../utils/http/sendResponse";
 import { CustomerPref, LeadsGenerationStatus } from "../../models/CustomerPref";
-import Users from "../../models/Users";
 import { Leads, LeadStatus } from "../../models/Leads";
 import {
   updatecustomerPreference,
@@ -15,6 +14,7 @@ import { runLeadGeneration } from "../leadsController/leadGenSelector";
 import { getAppSettingsObject } from "../../utils/lemlistIntegrationState";
 import { FullenrichFilterValidationError, getFullenrichSearchFilters } from "../../utils/fullenrichSearchFilters";
 import { newFullenrichSearchState } from "../../utils/fullenrichSearchState";
+import { paidPlanOf } from "../../utils/organizationPlan";
 
 export const updateCustomerPref = async (
   request: JwtPayload,
@@ -34,9 +34,8 @@ export const updateCustomerPref = async (
 
   try {
     if (isICPBPUpdate) getFullenrichSearchFilters(ICP, BP);
-    const user = await Users.findByPk(userId);
     const removeLimit = process.env.SKIP_LIMIT === "true";
-    if (!removeLimit && !user?.subscriptionName) {
+    if (!removeLimit && !paidPlanOf(request)) {
       sendResponse(
         response,
         400,
@@ -214,9 +213,7 @@ export const updateCustomerPref = async (
 
     // Only archive existing leads and trigger new generation if ICP or BP changed
     if (shouldResetLeadGeneration) {
-      const hasSubscription = Boolean(
-        user?.subscriptionName || customer?.subscriptionName
-      );
+      const hasSubscription = Boolean(paidPlanOf(request));
       const targetLeadCount = hasSubscription ? 20 : 10;
 
       // Archive existing leads before starting a new generation cycle.

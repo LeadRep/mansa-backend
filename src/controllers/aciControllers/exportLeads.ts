@@ -1,6 +1,5 @@
 import {Request, Response} from "express";
 import logger from "../../logger";
-import Users from "../../models/Users";
 import sendResponse from "../../utils/http/sendResponse";
 import MonthlyQuotas from "../../models/MonthlyQuotas";
 import {ACILeads} from "../../models/ACILeads";
@@ -49,18 +48,7 @@ export const exportLeads = async (request: Request & { user?: any }, response: R
             return sendResponse(response, 401, "User not authenticated");
         }
 
-        const user = await Users.findOne({ where: { id: userId } });
-        if (!user) {
-            logger.warn(`exportLeads failed: User not found for userId ${userId}`);
-            return sendResponse(response, 401, "User not found");
-        }
-
-        if (!user.organization_id) {
-            logger.warn(`exportLeads failed: User has no organization for userId ${userId}`);
-            return sendResponse(response, 401, "Organization not found");
-        }
-
-        const organizationId = user.organization_id;
+        const organizationId = request.organization!.organization_id;
         logger.info(`exportLeads for user ${userId} in organization ${organizationId}`);
 
         // Issue #1: Validate IDs input

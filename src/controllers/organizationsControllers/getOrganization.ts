@@ -3,11 +3,10 @@ import Organizations from "../../models/Organizations";
 import sendResponse from "../../utils/http/sendResponse";
 import logger from "../../logger";
 import Users from "../../models/Users";
+import { featuresForClient } from "../../utils/organizationFeatures";
 
 export const getOrganization = async (request: Request, response: Response) => {
     try {
-        const userId = request.user?.id;
-
         const { organization_id } = request.params;
 
         if (!organization_id) {
@@ -32,14 +31,11 @@ export const getOrganization = async (request: Request, response: Response) => {
         );
         const userResp = users.map(u => u.get({plain: true}));
 
-        //check if userId is part of userResp
-        const isCallerPartOfOrg = userResp.some(u => u.id === userId);
-
-        if (!isCallerPartOfOrg) {
-            return sendResponse(response, 403, "Forbidden: insufficient permissions");
-        }
-
-        const organization = { ...org.get({plain: true}), users: userResp };
+        const organization = {
+            ...org.get({plain: true}),
+            ...(request.organization ? featuresForClient(request.organization.features) : {}),
+            users: userResp,
+        };
 
         return sendResponse(response, 200, "Organization retrieved successfully", {
             organization

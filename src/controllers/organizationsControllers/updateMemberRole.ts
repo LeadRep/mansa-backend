@@ -14,12 +14,6 @@ export const updateMemberRole = async (request: Request, response: Response) => 
       return sendResponse(response, 400, "Role must be admin or member");
     }
 
-    const caller = await Users.findOne({
-      where: { id: callerId, organization_id, orgRole: ["owner", "admin"] },
-    });
-    if (!caller) {
-      return sendResponse(response, 403, "Only organization admins can change roles");
-    }
     // The caller stays an admin, so an organization is never left without one.
     if (user_id === callerId) {
       return sendResponse(response, 400, "You can't change your own role");

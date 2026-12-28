@@ -11,6 +11,10 @@ import { Op } from "sequelize";
 import Organizations from "../../models/Organizations";
 import { hashPassword } from "../../utils/services/password";
 import { v4 } from "uuid";
+import { isPaidPlan, paidPlanOf } from "../../utils/organizationPlan";
+import { database } from "../../configs/database/database";
+import moment from "moment";
+import { Feature, FEATURES, featureRowsInclude, featuresOf } from "../../utils/organizationFeatures";
 
 export const getAllUsers = async (req: Request, res: Response) => {
     try {
@@ -60,14 +64,26 @@ export const getUserDetails = async (req: Request, res: Response) => {
         const customerPref = await CustomerPref.findOne({ where: { userId: id } });
         const organization = user.organization_id
             ? await Organizations.findByPk(user.organization_id, {
-                attributes: ["organization_id", "name", "momentsModule", "investmentFirm"],
+                attributes: ["organization_id", "name", "plan"],
+                include: [featureRowsInclude],
             })
             : null;
 
+        const enabledFeatures = featuresOf(organization);
         sendResponse(res, 200, "User details fetched successfully", {
-            user,
+            user: { ...user.get({ plain: true }), subscriptionName: paidPlanOf({ organization }) },
             customerPref,
-            organization,
+            organization: organization && {
+                organization_id: organization.organization_id,
+                name: organization.name,
+                plan: organization.plan,
+                features: (Object.keys(FEATURES) as Feature[]).map((key) => ({
+                    key,
+                    name: FEATURES[key].name,
+                    description: FEATURES[key].description,
+                    enabled: enabledFeatures.has(key),
+                })),
+            },
         });
     } catch (error: any) {
         logger.error(error, "Error in getUserDetails:");
@@ -85,7 +101,21 @@ export const updateUser = async (req: Request, res: Response) => {
             return;
         }
 
-        await user.update(updates);
+        await database.transaction(async (transaction) => {
+            await user.update(updates, { transaction });
+            // The plan field in the admin form is the plan of the whole organization.
+            if (updates.subscriptionName === undefined) return;
+            const organization = await Organizations.findByPk(user.organization_id, { transaction });
+            if (!organization) return;
+            const plan = isPaidPlan(updates.subscriptionName) ? updates.subscriptionName.trim() : "free";
+            if (plan === organization.plan) return;
+            await organization.update({
+                plan,
+                nextRefresh: isPaidPlan(plan)
+                    ? organization.nextRefresh ?? moment().add(1, "month").startOf("day").toDate()
+                    : null,
+            }, { transaction });
+        });
         sendResponse(res, 200, "User updated successfully", user);
     } catch (error: any) {
         logger.error(error, "Error in updateUser:");
@@ -183,92 +213,5 @@ export const createAdmin = async (req: Request, res: Response) => {
     } catch (error: any) {
         logger.error(error, "Error in createAdmin:");
         sendResponse(res, 500, "Internal server error", null, error.message);
-    }
-};
-
-export const updateOrganizationFullenrichModule = async (
-    req: Request,
-    res: Response
-) => {
-    try {
-        const { organizationId } = req.params;
-        const enabled = req.body?.enabled;
-
-        if (typeof enabled !== "boolean") {
-            sendResponse(res, 400, "enabled must be a boolean", null);
-            return;
-        }
-
-        const organization = await Organizations.findByPk(organizationId);
-        if (!organization) {
-            sendResponse(res, 404, "Organization not found", null);
-            return;
-        }
-
-        await organization.update({ fullenrichModule: enabled });
-
-        sendResponse(res, 200, "Fullenrich module updated", {
-            organization: {
-                organization_id: organization.organization_id,
-                fullenrichModule: Boolean(organization.fullenrichModule),
-            },
-        });
-    } catch (error: any) {
-        logger.error(error, "Error updating organization Fullenrich module:");
-        sendResponse(res, 500, "Internal server error", null, error.message);
-    }
-};
-
-export const updateOrganizationMomentsModule = async (req: Request, res: Response) => {
-    try {
-        const enabled = req.body?.enabled;
-        if (typeof enabled !== "boolean") {
-            sendResponse(res, 400, "enabled must be a boolean");
-            return;
-        }
-
-        const organization = await Organizations.findByPk(req.params.organizationId);
-        if (!organization) {
-            sendResponse(res, 404, "Organization not found");
-            return;
-        }
-
-        await organization.update({ momentsModule: enabled });
-        sendResponse(res, 200, "Moments module updated", {
-            organization: {
-                organization_id: organization.organization_id,
-                momentsModule: Boolean(organization.momentsModule),
-            },
-        });
-    } catch (error: any) {
-        logger.error(error, "Error updating organization Moments module:");
-        sendResponse(res, 500, "Internal server error");
-    }
-};
-
-export const updateOrganizationInvestmentFirm = async (req: Request, res: Response) => {
-    try {
-        const enabled = req.body?.enabled;
-        if (typeof enabled !== "boolean") {
-            sendResponse(res, 400, "enabled must be a boolean");
-            return;
-        }
-
-        const organization = await Organizations.findByPk(req.params.organizationId);
-        if (!organization) {
-            sendResponse(res, 404, "Organization not found");
-            return;
-        }
-
-        await organization.update({ investmentFirm: enabled });
-        sendResponse(res, 200, "Investment firms access updated", {
-            organization: {
-                organization_id: organization.organization_id,
-                investmentFirm: Boolean(organization.investmentFirm),
-            },
-        });
-    } catch (error: any) {
-        logger.error(error, "Error updating organization investment firms access:");
-        sendResponse(res, 500, "Internal server error");
     }
 };

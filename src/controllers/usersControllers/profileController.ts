@@ -4,6 +4,7 @@ import Users from "../../models/Users";
 import sendResponse from "../../utils/http/sendResponse";
 import { uploadFileToGcs } from "../../utils/storage/gcs";
 import fs from "fs";
+import { paidPlanOf } from "../../utils/organizationPlan";
 
 export const uploadProfilePicture = async (
   request: Request & { user?: any },
@@ -127,7 +128,6 @@ export const getUserProfile = async (
         "phone",
         "organization_id",
         "orgRole",
-        "subscriptionName",
       ],
     });
 
@@ -139,7 +139,7 @@ export const getUserProfile = async (
     logger.info(`Retrieved profile for user ${userId}`);
 
     return sendResponse(response, 200, "Profile retrieved successfully", {
-      user: user.get({ plain: true }),
+      user: { ...user.get({ plain: true }), subscriptionName: paidPlanOf(request) },
     });
   } catch (error: any) {
     logger.error(

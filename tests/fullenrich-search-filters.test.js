@@ -99,7 +99,7 @@ test('invalid saved filters are rejected rather than silently broadening searche
     json(value) { body = value; return this; },
   };
   await updateCustomerPref({
-    user: { id: 'user-1' },
+    user: { id: 'user-1' }, organization: { organization_id: 'org-1', plan: 'paid', features: new Set(['fullenrich']) },
     body: { ICP: {}, BP: { fullenrich_subfunctions: ['Unknown'] } },
   }, response);
   assert.equal(status, 400);
@@ -121,7 +121,6 @@ test('profile updates reset the cursor only when ICP or BP actually changes', as
     fullenrichSearchState: state,
     async update(values) { Object.assign(this, values); },
   };
-  t.mock.method(Users, 'findByPk', async () => ({ subscriptionName: 'paid' }));
   t.mock.method(CustomerPref, 'findOne', async () => pref);
   t.mock.method(Leads, 'update', async () => [0]);
   const generate = t.mock.method(selector, 'runLeadGeneration', async () => null);
@@ -131,7 +130,7 @@ test('profile updates reset the cursor only when ICP or BP actually changes', as
   };
 
   await updateCustomerPref({
-    user: { id: 'user-1' },
+    user: { id: 'user-1' }, organization: { organization_id: 'org-1', plan: 'paid', features: new Set(['fullenrich']) },
     body: { ICP: { company_size: 'small', industry: 'Finance' }, BP: { role: 'Director' } },
   }, response);
   assert.equal(response.statusCode, 200);
@@ -139,7 +138,7 @@ test('profile updates reset the cursor only when ICP or BP actually changes', as
   assert.equal(generate.mock.calls.length, 0);
 
   await updateCustomerPref({
-    user: { id: 'user-1' },
+    user: { id: 'user-1' }, organization: { organization_id: 'org-1', plan: 'paid', features: new Set(['fullenrich']) },
     body: { ICP: pref.ICP, BP: { role: 'Manager' } },
   }, response);
   assert.equal(response.statusCode, 200);

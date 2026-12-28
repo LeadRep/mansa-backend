@@ -1,5 +1,6 @@
 import express from "express";
 import { userAuth } from "../middlewares/userAuth";
+import { requireFeature } from "../middlewares/organizationAccess";
 import { getACIQuotas } from "../controllers/aciControllers/getACIQuotas";
 import { getAciLeads } from "../controllers/aciControllers/getAciLeads";
 import {exportLeads} from "../controllers/aciControllers/exportLeads";
@@ -12,15 +13,16 @@ import {
 } from "../controllers/aciControllers/companyExclusionsController";
 
 const aciRoutes = express.Router();
+const requireInstitutionalLeads = requireFeature("institutional_leads", { openInTest: true });
 
-aciRoutes.get("/leads", userAuth, getAciLeads);
-aciRoutes.get("/quota", userAuth, getACIQuotas);
-aciRoutes.post("/export", userAuth, exportLeads);
-aciRoutes.post('/leads/:leadId/tickets', userAuth, createLeadTicket);
-aciRoutes.get('/tickets', userAuth, listTickets);
-aciRoutes.get('/leads/:leadId/tickets', userAuth, listTicketsForLead);
-aciRoutes.post("/companies/exclusions", userAuth, excludeAciCompany);
-aciRoutes.delete("/companies/exclusions/:companyId", userAuth, includeAciCompany);
-aciRoutes.get("/companies/exclusions", userAuth, listExcludedAciCompanies);
-aciRoutes.get("/companies/search", userAuth, searchAciCompanies);
+aciRoutes.get("/leads", userAuth, requireInstitutionalLeads, getAciLeads);
+aciRoutes.get("/quota", userAuth, requireInstitutionalLeads, getACIQuotas);
+aciRoutes.post("/export", userAuth, requireInstitutionalLeads, exportLeads);
+aciRoutes.post('/leads/:leadId/tickets', userAuth, requireInstitutionalLeads, createLeadTicket);
+aciRoutes.get('/tickets', userAuth, requireInstitutionalLeads, listTickets);
+aciRoutes.get('/leads/:leadId/tickets', userAuth, requireInstitutionalLeads, listTicketsForLead);
+aciRoutes.post("/companies/exclusions", userAuth, requireInstitutionalLeads, excludeAciCompany);
+aciRoutes.delete("/companies/exclusions/:companyId", userAuth, requireInstitutionalLeads, includeAciCompany);
+aciRoutes.get("/companies/exclusions", userAuth, requireInstitutionalLeads, listExcludedAciCompanies);
+aciRoutes.get("/companies/search", userAuth, requireInstitutionalLeads, searchAciCompanies);
 export default aciRoutes;

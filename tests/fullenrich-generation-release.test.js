@@ -175,7 +175,7 @@ test('the refresh endpoint continues the previous FullEnrich search', async (t) 
   }));
   pref.refreshLeads = 40;
   Users.findByPk.mock.mockImplementation(async () => ({
-    organization_id: 'org-1', subscriptionName: 'paid',
+    organization_id: 'org-1', organization: { plan: 'paid' },
   }));
   await fullenrichLeadGen('user-1', 20, false, true);
   let generation;
@@ -188,7 +188,7 @@ test('the refresh endpoint continues the previous FullEnrich search', async (t) 
     status(code) { this.statusCode = code; return this; },
     json(body) { this.body = body; return this; },
   };
-  await refreshLeads({ user: { id: 'user-1' } }, response);
+  await refreshLeads({ user: { id: 'user-1' }, organization: { organization_id: 'org-1', plan: 'paid', features: new Set(['fullenrich']) } }, response);
   assert.equal(response.statusCode, 200);
   await generation;
   assert.equal(payloads[1].search_after, 'next-page');
@@ -287,7 +287,7 @@ test('changing a legacy profile makes historical leads eligible on the first new
   }));
   leads.push({ external_id: 'person-1', status: 'viewed', fullenrichSearchCycleId: null });
   Users.findByPk.mock.mockImplementation(async () => ({
-    organization_id: 'org-1', subscriptionName: 'paid',
+    organization_id: 'org-1', organization: { plan: 'paid' },
   }));
   t.mock.method(selector, 'runLeadGeneration', async () => null);
   const response = {
@@ -295,7 +295,7 @@ test('changing a legacy profile makes historical leads eligible on the first new
     json(body) { this.body = body; return this; },
   };
   await updateCustomerPref({
-    user: { id: 'user-1' },
+    user: { id: 'user-1' }, organization: { organization_id: 'org-1', plan: 'paid', features: new Set(['fullenrich']) },
     body: { ICP: { industry: 'Financial Services' }, BP: pref.BP },
   }, response);
   assert.equal(response.statusCode, 200);

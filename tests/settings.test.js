@@ -15,21 +15,22 @@ const { updateUserProfile } = require('../dist/controllers/usersControllers/prof
 
 const call = async (handler, { params = {}, body = {} } = {}) => {
   const response = { status(code) { this.code = code; return this; }, json(sent) { this.body = sent; return this; } };
-  await handler({ user: { id: 'me' }, params: { organization_id: 'o1', ...params }, body }, response);
+  await handler({ user: { id: 'me' }, organization: { organization_id: 'o1', role: 'admin', features: new Set(['moments']) }, params: { organization_id: 'o1', ...params }, body }, response);
   return response;
 };
 
 test('the member list asks only for safe fields', async (t) => {
   t.mock.method(Organizations, 'findOne', async () => Organizations.build({ organization_id: 'o1', name: 'Org' }));
   const find = t.mock.method(Users, 'findAll', async () => [Users.build({ id: 'me', firstName: 'A' })]);
-  assert.equal((await call(getOrganization)).code, 200);
+  const response = await call(getOrganization);
+  assert.equal(response.code, 200);
+  assert.deepEqual(response.body.data.organization.features, ['moments']);
   const { attributes } = find.mock.calls[0].arguments[0];
   assert.ok(attributes.includes('email') && !attributes.includes('password'));
 });
 
 test('an organization admin cannot change the plan or modules', async (t) => {
   let saved;
-  t.mock.method(Users, 'findOne', async () => ({ id: 'me' }));
   t.mock.method(Organizations, 'findOne', async () => ({ update: async (data) => { saved = data; } }));
   const body = { name: ' New ', country: 'France', plan: 'Scale-Yearly', subscriptionEndDate: '2099-01-01', imModule: true, basicModules: true, demoAccount: true };
   assert.equal((await call(updateOrganization, { body })).code, 200);
@@ -38,14 +39,13 @@ test('an organization admin cannot change the plan or modules', async (t) => {
 });
 
 test('roles are changed by admins only, never their own or the owner\'s', async (t) => {
-  let caller = { id: 'me' };
   let member = { id: 'u2', orgRole: 'member', update: async (data) => Object.assign(member, data) };
-  const find = t.mock.method(Users, 'findOne', async ({ where }) => (where.orgRole ? caller : member));
+  const find = t.mock.method(Users, 'findOne', async ({ where }) => member);
   const change = (role, user_id = 'u2') => call(updateMemberRole, { params: { user_id }, body: { role } });
 
   assert.equal((await change('admin')).code, 200);
   assert.equal(member.orgRole, 'admin');
-  // Both lookups stay inside the organization.
+  // The lookup stays inside the organization.
   assert.ok(find.mock.calls.every(({ arguments: [{ where }] }) => where.organization_id === 'o1'));
   assert.equal((await change('owner')).code, 400);
   assert.equal((await change('member', 'me')).code, 400);
@@ -53,8 +53,6 @@ test('roles are changed by admins only, never their own or the owner\'s', async 
   assert.equal((await change('member')).code, 403);
   member = null;
   assert.equal((await change('member')).code, 404);
-  caller = null;
-  assert.equal((await change('member')).code, 403);
   assert.equal((await call(inviteUser, { body: { email: 'a@example.org', role: 'owner' } })).code, 400);
 });
 

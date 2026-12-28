@@ -5,13 +5,12 @@ import logger from "../../logger";
 import { fullenrichService } from "../../utils/http/services/fullenrichService";
 import { normalizeFullenrichPerson } from "../fullenrich/fullenrichLeadGen";
 import { fullenrichSeniority, isFullenrichSeniority } from "../../utils/fullenrichSeniority";
-import { isFullenrichEnabledForUser } from "../../utils/fullenrichModule";
 
 const filter = (value: string, exact_match = false) => ({ value, exact_match, exclude: false });
 
 export const searchCompanyPeople = async (request: Request, response: Response) => {
   try {
-    if (!request.user?.id || !(await isFullenrichEnabledForUser(request.user.id))) {
+    if (!request.organization?.features.has("fullenrich")) {
       sendResponse(response, 403, "FullEnrich is not enabled for this organization");
       return;
     }

@@ -3,7 +3,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { aiService } = require('../dist/utils/http/services/aiService');
-const moduleGate = require('../dist/utils/fullenrichModule');
 const { fullenrichSuggestions } = require('../dist/controllers/aiControllers/fullenrichSuggestions');
 const { getFullenrichIndustries } = require('../dist/controllers/fullenrich/fullenrichController');
 const { generateFullenrichAiSuggestions } = require('../dist/utils/fullenrichAiSuggestions');
@@ -57,16 +56,16 @@ test('invalid or inconsistent AI values fail rather than becoming search filters
 });
 
 test('settings suggestions require FullEnrich and do not save preferences', async (t) => {
-  const enabled = t.mock.method(moduleGate, 'isFullenrichEnabledForUser', async () => false);
+  const features = new Set();
   const ai = t.mock.method(aiService, 'request', async () => ({
     data: { industry: 'Banking', functions: ['Finance'], subfunctions: ['Accounting'] },
   }));
-  const req = { user: { id: 'user-1' }, body: { ICP: {}, BP: {} } };
+  const req = { user: { id: 'user-1' }, organization: { features }, body: { ICP: {}, BP: {} } };
   const res = reply();
   await fullenrichSuggestions(req, res);
   assert.equal(res.statusCode, 403);
   assert.equal(ai.mock.callCount(), 0);
-  enabled.mock.mockImplementation(async () => true);
+  features.add('fullenrich');
   await fullenrichSuggestions(req, res);
   assert.equal(res.statusCode, 200);
   assert.equal(res.body.data.industry, 'Banking');

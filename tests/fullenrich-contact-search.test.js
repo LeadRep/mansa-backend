@@ -3,7 +3,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const Job = require('../dist/models/ContactSearchEnrichmentJob').default;
-const moduleGate = require('../dist/utils/fullenrichModule');
 const { fullenrichService } = require('../dist/utils/http/services/fullenrichService');
 const {
   startUserSearchContactEnrichment,
@@ -18,10 +17,9 @@ const response = () => ({
 });
 const requestId = 'c2021873-02cb-4e1f-bd78-64e8167d8c99';
 const contacts = [{ id: 'one', first_name: 'First', last_name: 'Last', domain: 'example.org' }];
-const request = (body = {}) => ({ user: { id: 'user-1' }, body, params: { jobId: 'job-1' } });
+const request = (body = {}) => ({ user: { id: 'user-1' }, organization: { organization_id: 'org-1', plan: 'free', features: new Set(['fullenrich']) }, body, params: { jobId: 'job-1' } });
 
 test('a repeated request is owner-scoped and does not send a second paid request', async (t) => {
-  t.mock.method(moduleGate, 'isFullenrichEnabledForUser', async () => true);
   t.mock.method(Job, 'findOrCreate', async ({ where }) => {
     assert.deepEqual(where, { user_id: 'user-1', request_id: requestId });
     return [{ id: 'job-1', scope: 'user', inputs: contacts, status: 'CREATED', results: null, error_message: null }, false];
@@ -39,7 +37,6 @@ test('a repeated request is owner-scoped and does not send a second paid request
 });
 
 test('ambiguous start failures are recorded without retrying the provider', async (t) => {
-  t.mock.method(moduleGate, 'isFullenrichEnabledForUser', async () => true);
   const job = {
     id: 'job-1', inputs: contacts, status: 'STARTING', results: null,
     async update(changes) { Object.assign(this, changes); },
@@ -58,7 +55,6 @@ test('ambiguous start failures are recorded without retrying the provider', asyn
 });
 
 test('user enrichment requests work email only while admin can request mobile', async (t) => {
-  t.mock.method(moduleGate, 'isFullenrichEnabledForUser', async () => true);
   t.mock.method(Job, 'findOrCreate', async () => [{
     id: 'job-1', inputs: contacts, status: 'STARTING', results: null,
     async update(changes) { Object.assign(this, changes); },
@@ -71,7 +67,6 @@ test('user enrichment requests work email only while admin can request mobile', 
 });
 
 test('status requests enforce ownership', async (t) => {
-  t.mock.method(moduleGate, 'isFullenrichEnabledForUser', async () => true);
   t.mock.method(Job, 'findOne', async ({ where }) => {
     assert.deepEqual(where, { id: 'job-1', user_id: 'user-1', scope: 'user' });
     return null;
@@ -84,7 +79,6 @@ test('status requests enforce ownership', async (t) => {
 });
 
 test('concurrent or recent status checks do not poll the provider', async (t) => {
-  t.mock.method(moduleGate, 'isFullenrichEnabledForUser', async () => true);
   t.mock.method(Job, 'findOne', async () => ({ id: 'job-1', provider_id: 'provider-1', status: 'CREATED' }));
   t.mock.method(Job, 'update', async () => [0]);
   const get = t.mock.method(fullenrichService, 'getBulkEnrichment', async () => { throw new Error('must not poll'); });
@@ -95,7 +89,6 @@ test('concurrent or recent status checks do not poll the provider', async (t) =>
 });
 
 test('partial results remain pending and complete results expose only mobile phones', async (t) => {
-  t.mock.method(moduleGate, 'isFullenrichEnabledForUser', async () => true);
   const job = {
     id: 'job-1', provider_id: 'provider-1', status: 'CREATED', inputs: contacts, results: null, error_message: null,
     async update(changes) { Object.assign(this, changes); },
@@ -140,7 +133,6 @@ test('partial results remain pending and complete results expose only mobile pho
 });
 
 test('in-progress provider responses remain pending without failing', async (t) => {
-  t.mock.method(moduleGate, 'isFullenrichEnabledForUser', async () => true);
   t.mock.method(Job, 'findOne', async () => ({ id: 'job-1', provider_id: 'provider-1', status: 'CREATED' }));
   t.mock.method(Job, 'update', async () => [1]);
   t.mock.method(fullenrichService, 'getBulkEnrichment', async () => {

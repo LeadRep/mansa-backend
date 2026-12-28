@@ -4,7 +4,6 @@ import { validate as isUuid } from "uuid";
 import logger from "../../logger";
 import FirmNews, { FirmNewsAction, FirmNewsSource } from "../../models/FirmNews";
 import MomentFirm from "../../models/MomentFirm";
-import Users from "../../models/Users";
 import sendResponse from "../../utils/http/sendResponse";
 import { NEWS_DAYS } from "../../utils/services/moments/firmNews";
 import { findPeopleForNews } from "../../utils/services/moments/newsPeople";
@@ -92,8 +91,7 @@ export const findNewsPeople = withNews("find people", async (news, request, resp
     sendResponse(response, 200, "People already found", { people_found: previous.people_found ?? 0 });
     return;
   }
-  const user = await Users.findByPk(userId, { attributes: ["organization_id"] });
-  const result = await findPeopleForNews(userId, user!.organization_id as string, news);
+  const result = await findPeopleForNews(userId, request.organization!.organization_id, news);
   if (result.status !== "done") {
     const [code, message] = FAILURES[result.status];
     sendResponse(response, code, message, { reason: result.status });

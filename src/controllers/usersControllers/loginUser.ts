@@ -9,7 +9,8 @@ import {
 import { verifyGoogleToken } from "../../utils/services/verifyGoogleToken";
 import { verifyMicrosoftToken } from "../../utils/services/verifyMicrosoftToken";
 import logger from "../../logger";
-import Organizations from "../../models/Organizations";
+import { paidPlanOf } from "../../utils/organizationPlan";
+import { organizationContextInclude, organizationForClient } from "../../utils/organizationContext";
 
 export const loginUser = async (request: Request, response: Response) => {
   try {
@@ -32,13 +33,7 @@ export const loginUser = async (request: Request, response: Response) => {
     const user = await Users.findOne({
       where: { email: userEmail.trim().toLowerCase() },
       include: [
-        {
-          model: Organizations,
-          as: "organization",
-attributes: ["organization_id", "name", "imModule", "basicModules", "demoAccount", "shareLeads", "fullenrichModule", "momentsModule", "investmentFirm"],
-
-          required: false,
-        },
+        organizationContextInclude,
       ],
     });
 
@@ -59,11 +54,14 @@ attributes: ["organization_id", "name", "imModule", "basicModules", "demoAccount
     const refreshToken = generateRefreshToken(data);
 
     const plainUser = user.get({ plain: true }) as any;
+    const organization = organizationForClient(plainUser);
     const userResponse = {
       ...plainUser,
       password: undefined,
+      subscriptionName: paidPlanOf(plainUser),
+      organization,
       // Keep a flattened fallback for older frontend checks.
-      imModule: Boolean(plainUser?.organization?.imModule ?? plainUser?.imModule),
+      imModule: Boolean(organization?.imModule),
     };
 
     return sendResponse(response, 200, "Login successful", {

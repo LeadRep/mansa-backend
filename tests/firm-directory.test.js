@@ -20,12 +20,7 @@ const { InvestmentFirm, InvestmentFirmSource, InvestmentFirmSync } = require('..
 
 const { getInvestmentFirms, listInvestmentFirms } = require('../dist/controllers/investmentFirmsControllers/getInvestmentFirms');
 const investmentFirmsRoutes = require('../dist/routes/investmentFirmsRoutes').default;
-const adminRoutes = require('../dist/routes/adminRoutes').default;
 const { userAuth } = require('../dist/middlewares/userAuth');
-const { adminAuth } = require('../dist/middlewares/adminAuth');
-const { requireInvestmentFirm } = require('../dist/middlewares/requireInvestmentFirm');
-const { updateOrganizationInvestmentFirm } = require('../dist/controllers/adminControllers/users');
-const { Organizations } = require('../dist/models/Organizations');
 const Users = require('../dist/models/Users').default;
 
 const LEI_A = '529900RUQ6E2Z710XY62';
@@ -131,33 +126,15 @@ test('the list refuses filters it does not know', async () => {
   }
 });
 
-test('the list needs a login and the switch, and only admins can change the switch', async (t) => {
-  const [route] = investmentFirmsRoutes.stack;
-  assert.deepEqual(route.route.stack.map((layer) => layer.handle), [userAuth, requireInvestmentFirm, getInvestmentFirms]);
-  const guard = adminRoutes.stack.findIndex((layer) => layer.handle === adminAuth);
-  const toggle = adminRoutes.stack.findIndex((layer) => layer.route?.path === '/organizations/:organizationId/investment-firm');
-  assert.ok(guard >= 0 && toggle > guard);
-  assert.equal(Organizations.getAttributes().investmentFirm.defaultValue, false);
-
-  const response = () => ({ status(code) { this.code = code; return this; }, json(body) { this.body = body; } });
+test('the list needs a login and the feature', () => {
+  const [login, guard, list] = investmentFirmsRoutes.stack[0].route.stack.map((layer) => layer.handle);
+  assert.deepEqual([login, list], [userAuth, getInvestmentFirms]);
   for (const enabled of [false, true]) {
-    t.mock.method(Users, 'findByPk', async () => ({ organization_id: 'org-1' }));
-    t.mock.method(Organizations, 'findByPk', async () => ({ investmentFirm: enabled }));
-    const res = response();
+    const res = { status(code) { this.code = code; return this; }, json() { return this; } };
     let passed = false;
-    await requireInvestmentFirm({ user: { id: 'user-1' } }, res, () => { passed = true; });
+    guard({ organization: { features: new Set(enabled ? ['investment_firms'] : []) } }, res, () => { passed = true; });
     assert.deepEqual([passed, res.code], [enabled, enabled ? undefined : 403]);
-    t.mock.restoreAll();
   }
-
-  const organization = { organization_id: 'org-1', async update(values) { Object.assign(this, values); } };
-  t.mock.method(Organizations, 'findByPk', async () => organization);
-  const res = response();
-  await updateOrganizationInvestmentFirm({ params: { organizationId: 'org-1' }, body: { enabled: true } }, res);
-  assert.deepEqual(res.body.data.organization, { organization_id: 'org-1', investmentFirm: true });
-  const refused = response();
-  await updateOrganizationInvestmentFirm({ params: { organizationId: 'org-1' }, body: { enabled: 'yes' } }, refused);
-  assert.equal(refused.code, 400);
 });
 
 // These tests empty the directory tables, so they only run on a local database whose name ends in _test.

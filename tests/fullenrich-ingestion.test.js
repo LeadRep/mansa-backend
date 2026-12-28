@@ -9,7 +9,6 @@ const Reveal = require('../dist/models/UserLeadReveal').default;
 const { fullenrichService } = require('../dist/utils/http/services/fullenrichService');
 const { ingestFullenrichResult, refreshPendingFullenrichJob } = require('../dist/utils/fullenrichIngestion');
 const { completeFullenrichReleaseRequest } = require('../dist/utils/fullenrichRelease');
-const fullenrichModule = require('../dist/utils/fullenrichModule');
 const { getFullenrichJob, getFullenrichJobsForLeads } = require('../dist/controllers/fullenrich/fullenrichController');
 
 const transaction = { LOCK: { UPDATE: 'UPDATE' } };
@@ -242,8 +241,6 @@ test('both job endpoints wait for ingestion before reporting missing fields as n
       ],
     },
   };
-  t.mock.method(fullenrichModule, 'isFullenrichEnabledForUser', async () => true);
-  t.mock.method(fullenrichModule, 'getUserFullenrichOrganization', async () => ({ organization_id: 'org-1' }));
   t.mock.method(Job, 'findOne', async () => job);
   t.mock.method(Job, 'findAll', async ({ attributes }) => {
     assert.ok(attributes.includes('results_ingested_at'));
@@ -255,7 +252,7 @@ test('both job endpoints wait for ingestion before reporting missing fields as n
   ]);
   t.mock.method(Reveal, 'findAll', async () => []);
   const request = {
-    user: { id: 'user-1' },
+    user: { id: 'user-1' }, organization: { organization_id: 'org-1', plan: 'free', features: new Set(['fullenrich']) },
     params: { jobId: job.id },
     query: { leadIds: job.lead_ids.join(',') },
   };

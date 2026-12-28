@@ -4,6 +4,7 @@ import sendResponse from "../../utils/http/sendResponse";
 import { CustomerPref } from "../../models/CustomerPref";
 import logger from "../../logger";
 import Users from "../../models/Users";
+import { paidPlanOf } from "../../utils/organizationPlan";
 
 export const userCustomerPref = async (
   request: JwtPayload,
@@ -17,7 +18,7 @@ export const userCustomerPref = async (
         {
           model: Users,
           as: "user", // must match the association alias
-          attributes: ["id", "email", "subscriptionName", "firstName", "lastName"],
+          attributes: ["id", "email", "firstName", "lastName"],
         },
       ],
     });
@@ -28,6 +29,9 @@ export const userCustomerPref = async (
 
     const sanitizedPref: any = pref.get({ plain: true });
     delete sanitizedPref.lemlistApiKeyEncrypted;
+    if (sanitizedPref.user) {
+      sanitizedPref.user.subscriptionName = paidPlanOf(request);
+    }
 
     sendResponse(response, 200, "successful", sanitizedPref);
     return;

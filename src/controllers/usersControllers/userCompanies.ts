@@ -4,7 +4,6 @@ import Companies from "../../models/Companies";
 import sendResponse from "../../utils/http/sendResponse";
 import logger from "../../logger";
 import { searchFullenrichCompanies } from "../fullenrich/fullenrichCompanySearch";
-import { isFullenrichEnabledForUser } from "../../utils/fullenrichModule";
 
 type CompanySearchFilters = {
   search: string;
@@ -125,7 +124,7 @@ export const userCompanies = async (request: Request, response: Response) => {
     const whereClause = buildWhereClause(filters);
 
     if (search) {
-      if (!request.user?.id || !(await isFullenrichEnabledForUser(request.user.id))) {
+      if (!request.organization?.features.has("fullenrich")) {
         sendResponse(response, 403, "FullEnrich is not enabled for this organization");
         return;
       }

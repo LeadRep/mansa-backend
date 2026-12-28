@@ -20,6 +20,7 @@ import {
 import { getFullenrichSearchFilters } from "../../utils/fullenrichSearchFilters";
 import { FULLENRICH_FUNCTIONS } from "../../utils/fullenrichFilterValues";
 import { newFullenrichSearchState } from "../../utils/fullenrichSearchState";
+import { organizationPlanInclude, paidPlanOf } from "../../utils/organizationPlan";
 
 const toFilterValues = (values: string[], exactMatch = false) =>
   values.map((value) => ({ value, exact_match: exactMatch, exclude: false }));
@@ -198,7 +199,8 @@ export const fullenrichLeadGen = async (
     }
 
     const user = await Users.findByPk(userId, {
-      attributes: ["firstName", "lastName", "companyName", "subscriptionName", "organization_id"],
+      attributes: ["firstName", "lastName", "companyName", "organization_id"],
+      include: [organizationPlanInclude],
     });
     const organizationId = user?.organization_id;
     if (!organizationId) throw new Error("Organization not found");
@@ -240,7 +242,7 @@ export const fullenrichLeadGen = async (
       attributes: ["external_id"],
     });
 
-    const hasSubscription = Boolean(user?.subscriptionName || (customerPref as any).subscriptionName);
+    const hasSubscription = Boolean(paidPlanOf(user));
     const maxAllowedLeads = hasSubscription ? 20 : 10;
     const currentNewLeadsCount = await Leads.count({
       where: { owner_id: userId, status: LeadStatus.NEW },

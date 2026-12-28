@@ -2,6 +2,7 @@ import { NextFunction, Response, Request } from "express";
 import Users from "../models/Users";
 import { setCurrentUser } from "../utils/requestContext";
 import { verifyToken } from "../utils/services/token";
+import { organizationContextInclude, organizationContextOf } from "../utils/organizationContext";
 
 export const userAuth = async (
   request: Request,
@@ -31,7 +32,10 @@ export const userAuth = async (
     }
     const decode: any = verifyToken(mainToken);
 
-    const user: any = await Users.findOne({ where: { id: decode.id } });
+    const user: any = await Users.findOne({
+      where: { id: decode.id },
+      include: [organizationContextInclude],
+    });
     if (!user) {
       response.status(401).json({
         status: `error`,
@@ -42,6 +46,7 @@ export const userAuth = async (
     }
 
     request.user = decode;
+    request.organization = organizationContextOf(user);
     setCurrentUser({
       id: user.id,
       email: user.email,

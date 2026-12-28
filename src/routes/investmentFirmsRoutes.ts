@@ -1,10 +1,10 @@
 import express from "express";
 import { getInvestmentFirms } from "../controllers/investmentFirmsControllers/getInvestmentFirms";
-import { requireInvestmentFirm } from "../middlewares/requireInvestmentFirm";
+import { requireFeature } from "../middlewares/organizationAccess";
 import { userAuth } from "../middlewares/userAuth";
 
 const investmentFirmsRoutes = express.Router();
 
-investmentFirmsRoutes.get("/", userAuth, requireInvestmentFirm, getInvestmentFirms);
+investmentFirmsRoutes.get("/", userAuth, requireFeature("investment_firms"), getInvestmentFirms);
 
 export default investmentFirmsRoutes;

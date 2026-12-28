@@ -11,13 +11,6 @@ export interface OrganizationsAttributes {
     plan: string;
     subscriptionStartDate?: Date;
     subscriptionEndDate?: Date;
-    basicModules?: boolean;
-    imModule?: boolean;
-    demoAccount?: boolean;
-    shareLeads?: boolean;
-    fullenrichModule?: boolean;
-    momentsModule?: boolean;
-    investmentFirm?: boolean;
     nextRefresh?: Date;
 }
 
@@ -87,49 +80,6 @@ Organizations.init(
           },
           field: "next_refresh",
         },
-        basicModules: {
-          type: DataTypes.BOOLEAN,
-          allowNull: false,
-          defaultValue: true,
-          field: "basic_modules", // Maps to snake_case in DB
-        },
-        imModule: {
-          type: DataTypes.BOOLEAN,
-          allowNull: false,
-          defaultValue: false,
-          field: "im_module", // Maps to snake_case in DB
-        },
-        demoAccount: {
-          type: DataTypes.BOOLEAN,
-          allowNull: false,
-          defaultValue: false,
-          field: "demo_account", // Maps to snake_case in DB
-        },
-        shareLeads: {
-          type: DataTypes.BOOLEAN,
-          allowNull: false,
-          defaultValue: false,
-          field: "share_leads",
-        },
-        fullenrichModule: {
-          type: DataTypes.BOOLEAN,
-          allowNull: false,
-          defaultValue: true,
-          field: "fullenrich_module", // Maps to snake_case in DB
-        },
-        momentsModule: {
-          type: DataTypes.BOOLEAN,
-          allowNull: false,
-          defaultValue: false,
-          field: "moments_module",
-        },
-        /** Shows the "Investment firms" page. */
-        investmentFirm: {
-          type: DataTypes.BOOLEAN,
-          allowNull: false,
-          defaultValue: false,
-          field: "investment_firm",
-        }
     },
     {
         sequelize: database,

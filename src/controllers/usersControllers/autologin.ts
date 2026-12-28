@@ -3,8 +3,9 @@ import sendResponse from "../../utils/http/sendResponse";
 import Users, { userRole } from "../../models/Users";
 import { generateRefreshToken, generateToken } from "../../utils/services/token";
 import logger from "../../logger";
-import Organizations from "../../models/Organizations";
 import { consumeLoginToken } from "../../utils/services/loginLink";
+import { paidPlanOf } from "../../utils/organizationPlan";
+import { organizationContextInclude, organizationForClient } from "../../utils/organizationContext";
 
 export const autologin = async (request: Request, response: Response) => {
   try {
@@ -16,13 +17,7 @@ export const autologin = async (request: Request, response: Response) => {
     const user = await Users.findOne({
       where: { id: userId },
       include: [
-        {
-          model: Organizations,
-          as: "organization",
-          attributes: ["organization_id", "name", "imModule", "basicModules", "demoAccount", "shareLeads", "fullenrichModule", "momentsModule", "investmentFirm"],
-
-          required: false,
-        },
+        organizationContextInclude,
       ],
     });
     // Admins must always sign in with their credentials.
@@ -35,10 +30,13 @@ export const autologin = async (request: Request, response: Response) => {
     const refreshToken = generateRefreshToken(data);
 
     const plainUser = user.get({ plain: true }) as any;
+    const organization = organizationForClient(plainUser);
     const userResponse = {
       ...plainUser,
       password: undefined,
-      imModule: Boolean(plainUser?.organization?.imModule ?? plainUser?.imModule),
+      subscriptionName: paidPlanOf(plainUser),
+      organization,
+      imModule: Boolean(organization?.imModule),
     };
 
     return sendResponse(response, 200, "Login successful", {

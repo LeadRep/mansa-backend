@@ -2,7 +2,6 @@ import { Request, Response } from "express";
 import Organizations from "../../models/Organizations";
 import sendResponse from "../../utils/http/sendResponse";
 import logger from "../../logger";
-import Users from "../../models/Users";
 
 export const updateOrganization = async (
     request: Request,
@@ -29,19 +28,6 @@ export const updateOrganization = async (
 
         if (name !== undefined && (typeof name !== "string" || !name.trim())) {
             return sendResponse(response, 400, "Organization name is required");
-        }
-
-        // Check if user is part of the organization and is owner/admin
-        const membership = await Users.findOne({
-            where: {
-                id: userId,
-                organization_id: organization_id,
-                orgRole: ["owner", "admin"], // Adjust field/values as per your schema
-            },
-        });
-
-        if (!membership) {
-            return sendResponse(response, 403, "Forbidden: insufficient permissions");
         }
 
         const organization = await Organizations.findOne({

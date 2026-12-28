@@ -1,7 +1,6 @@
 // src/controllers/aciControllers/leadTicketsController.ts
 import { Request, Response } from 'express';
 import ACILeadTickets from '../../models/ACILeadTickets';
-import Users from '../../models/Users';
 import sendResponse from '../../utils/http/sendResponse';
 import logger from '../../logger';
 import {sendEmail} from "../../configs/email/emailConfig";
@@ -50,11 +49,7 @@ const sendTicketNotificationEmail = async (
 export const createLeadTicket = async (req: Request, res: Response) => {
   try {
     const userId = req.user?.id;
-    const user = await Users.findOne({ where: { id: userId } });
-    if (!user) {
-      sendResponse(res, 401, 'User not found');
-      return;
-    }
+    const organizationId = req.organization!.organization_id;
 
     const { leadId } = req.params;
     const { field, description, leadName, leadCompany } = req.body;
@@ -70,11 +65,11 @@ export const createLeadTicket = async (req: Request, res: Response) => {
       leadCompany: leadCompany ?? null,
       field,
       description: String(description).trim(),
-      organizationId: user.organization_id,
+      organizationId,
       submittedBy: userId!,
     });
     // Fire-and-forget — email failure must not affect the response
-    sendTicketNotificationEmail(ticket, user.email ?? userId!)
+    sendTicketNotificationEmail(ticket, req.user?.email ?? userId!)
       .catch((err) => logger.error({ error: err?.message }, 'Failed to send ticket notification email'));
 
     sendResponse(res, 200, 'Ticket created', { data: ticket });
@@ -86,15 +81,10 @@ export const createLeadTicket = async (req: Request, res: Response) => {
 
 export const listTickets = async (req: Request, res: Response) => {
   try {
-    const userId = req.user?.id;
-    const user = await Users.findOne({ where: { id: userId } });
-    if (!user) {
-      sendResponse(res, 401, 'User not found');
-      return;
-    }
+    const organizationId = req.organization!.organization_id;
 
     const tickets = await ACILeadTickets.findAll({
-      where: { organizationId: user.organization_id },
+      where: { organizationId },
       order: [['createdAt', 'DESC']],
     });
 
@@ -107,17 +97,12 @@ export const listTickets = async (req: Request, res: Response) => {
 
 export const listTicketsForLead = async (req: Request, res: Response) => {
   try {
-    const userId = req.user?.id;
-    const user = await Users.findOne({ where: { id: userId } });
-    if (!user) {
-      sendResponse(res, 401, 'User not found');
-      return;
-    }
+    const organizationId = req.organization!.organization_id;
 
     const { leadId } = req.params;
 
     const tickets = await ACILeadTickets.findAll({
-      where: { leadId, organizationId: user.organization_id },
+      where: { leadId, organizationId },
       order: [['createdAt', 'DESC']],
     });
 

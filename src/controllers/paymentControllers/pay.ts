@@ -9,10 +9,13 @@ import sendResponse from "../../utils/http/sendResponse";
 import NewUsersSequence from "../../models/NewUsersSequence";
 import logger from "../../logger";
 import { runLeadGeneration } from "../leadsController/leadGenSelector";
-import { CustomerPref } from "../../models/CustomerPref";
-import { subscriptionNameToRefreshLeads } from "../../utils/services/subscriptionNameToRefreshLeads";
+import { grantMonthlyAllowance } from "../../utils/services/monthlyAllowance";
+import { paidPlanOf } from "../../utils/organizationPlan";
+import { database } from "../../configs/database/database";
+import { Op } from "sequelize";
 import Organizations from "../../models/Organizations";
 import { isProdEnv } from "../../utils/env";
+import { organizationContextInclude, organizationForClient } from "../../utils/organizationContext";
 
 dotenv.config();
 const stripe = require("stripe")(process.env.STRIPE_SECRET_KEY);
@@ -149,6 +152,23 @@ export const payment = async (request: JwtPayload, response: Response) => {
   }
 };
 
+/** The user as the app stores it after login. */
+const paidUser = async (userId: string) => {
+  const user = await Users.findOne({
+    where: { id: userId },
+    include: [organizationContextInclude],
+  });
+  const plainUser = user?.get({ plain: true }) as any;
+  const organization = organizationForClient(plainUser);
+  return {
+    ...plainUser,
+    password: undefined,
+    subscriptionName: paidPlanOf(plainUser),
+    organization,
+    imModule: Boolean(organization?.imModule),
+  };
+};
+
 export const successPayment = async (
   request: JwtPayload,
   response: Response,
@@ -156,6 +176,17 @@ export const successPayment = async (
   const userId = request.user?.id;
   const sessionID = request.body.sessionId;
   try {
+    // A checkout only counts for the person who started it, and only once.
+    const ownPayment = sessionID && typeof sessionID === "string"
+      ? await Payment.findOne({ where: { session_id: sessionID, user_id: userId } })
+      : null;
+    if (!ownPayment) {
+      return sendResponse(response, 404, "Payment not found");
+    }
+    if (ownPayment.status === "paid") {
+      return sendResponse(response, 200, "Payment Successful", { user: await paidUser(userId) });
+    }
+
     const session = await stripe.checkout.sessions.retrieve(sessionID);
     if (session.payment_status === "paid") {
       const subscriptionId = session.subscription;
@@ -181,6 +212,12 @@ export const successPayment = async (
       if(amount === 1799900) planType = "SalesScale-Monthly";
       if(amount === 17999000) planType = "SalesScale-Yearly";
 
+      if (!planType) {
+        // Stop before the payment is marked as used, so it can be verified again after a fix.
+        logger.error({ userId, planId, amount }, "Paid subscription has no matching plan");
+        return sendResponse(response, 500, "Your payment was received, but we couldn't activate your plan. Please contact support.");
+      }
+
       const startDate = new Date(
         moment.unix(subscription.start_date).toDate().toISOString(),
       );
@@ -195,93 +232,63 @@ export const successPayment = async (
         .duration(durationInMilliseconds, "milliseconds")
         .asDays();
 
-      await Payment.update(
-        {
-          session,
-          plan_id: planId,
-          plan_type: planType,
-          status: session.payment_status,
-          plan_start_date: startDate,
-          plan_end_date: endDate,
-          plan_duration: String(durationInDays),
-          customer_id: subscription.customer,
-        },
-        { where: { session_id: sessionID } },
-      );
-      const [affectedCount, updatedRows] = (await Users.update(
-        {
-          subscriptionStartDate: startDate,
-          subscriptionEndDate: endDate,
-          subscriptionName: planType,
-        },
-        {
-          where: {
-            id: userId,
+      const activated = await database.transaction(async (transaction) => {
+        // The status check makes sure two requests at once can't both grant the plan.
+        const [claimed] = await Payment.update(
+          {
+            session,
+            plan_id: planId,
+            plan_type: planType,
+            status: session.payment_status,
+            plan_start_date: startDate,
+            plan_end_date: endDate,
+            plan_duration: String(durationInDays),
+            customer_id: subscription.customer,
           },
-          returning: true,
-        },
-      )) as [number, Users[]];
-      const DEFAULT_REFRESH_LEADS = 100;
-      const planKey =
-        typeof planType === "string" && planType.length > 0
-          ? planType
-          : undefined;
-      const mappedRefresh = planKey
-        ? subscriptionNameToRefreshLeads[
-            planKey as keyof typeof subscriptionNameToRefreshLeads
-          ]
-        : undefined;
-      let refreshLeads: number;
-      if (typeof mappedRefresh === "number" && !Number.isNaN(mappedRefresh)) {
-        refreshLeads = mappedRefresh;
-      } else {
-        logger.warn(
-          { userId, planType, mappedRefresh },
-          "Missing or invalid refreshLeads mapping for plan; using default",
+          {
+            where: {
+              id: ownPayment.id,
+              [Op.or]: [{ status: null }, { status: { [Op.ne]: "paid" } }],
+            } as any,
+            transaction,
+          },
         );
-        refreshLeads = DEFAULT_REFRESH_LEADS;
-      }
-      await CustomerPref.update(
-        {
-          refreshLeads: refreshLeads,
-          nextRefresh: moment(startDate)
-            .add(1, "month")
-            .startOf("day")
-            .toDate(),
-        },
-        {
-          where: {
-            userId: userId,
-          },
-        },
-      );
-      const updatedUser =
-        updatedRows && updatedRows[0]
-          ? updatedRows[0].get({ plain: true })
-          : null;
+        if (!claimed) return false;
 
-      await Organizations.update(
-        {
-          plan: planType,
-          subscriptionStartDate: startDate,
-          subscriptionEndDate: endDate,
-        },
-        {
-          where: {
-            organization_id: updatedUser?.organization_id,
+        const user = await Users.findByPk(userId, { transaction });
+        if (!user) throw new Error("User not found");
+        await user.update(
+          {
+            subscriptionStartDate: startDate,
+            subscriptionEndDate: endDate,
+            subscriptionName: planType,
           },
-        },
-      );
+          { transaction },
+        );
+        await Organizations.update(
+          {
+            plan: planType,
+            subscriptionStartDate: startDate,
+            subscriptionEndDate: endDate,
+            nextRefresh: moment(startDate).add(1, "month").startOf("day").toDate(),
+          },
+          { where: { organization_id: user.organization_id }, transaction },
+        );
+        await grantMonthlyAllowance(user.organization_id, planType, transaction);
+        return true;
+      });
+      if (!activated) {
+        return sendResponse(response, 200, "Payment Successful", { user: await paidUser(userId) });
+      }
+
       const userInSequence = await NewUsersSequence.findOne({
         where: { user_id: userId },
       });
       if (userInSequence) {
         await NewUsersSequence.destroy({ where: { user_id: userId } });
       }
-      const userDetails = await Users.findOne({ where: { id: userId } });
-      const userResponse = { ...userDetails?.get(), password: undefined };
 
-      sendResponse(response, 200, "Payment Successful", { user: userResponse });
+      sendResponse(response, 200, "Payment Successful", { user: await paidUser(userId) });
       runLeadGeneration(userId, 24, false, false, "payment").catch((error: unknown) => {
         logger.error({ err: error, userId }, "Payment lead generation failed");
       });

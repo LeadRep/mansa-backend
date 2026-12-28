@@ -1,25 +1,19 @@
 import { Request, Response } from "express";
 import sendResponse from "../../utils/http/sendResponse";
 import logger from "../../logger";
-import Users from "../../models/Users";
 import MonthlyQuotas from "../../models/MonthlyQuotas";
 import { formatMonthYear } from "./utils";
 
 export const getACIQuotas = async (request: Request, response: Response) => {
     try {
         logger.info("Get ACI Quotas");
-        const userId = request.user?.id;
-        const user = await Users.findOne({ where: { id: userId } });
-        if(!user) {
-            sendResponse(response, 401, "User not found");
-            return;
-        }
+        const { organization_id } = request.organization!;
         const monthStart = formatMonthYear(new Date());
         const [quota, created] = await MonthlyQuotas.findOrCreate({
-            where: { organization_id: user.organization_id, startDate: monthStart },
+            where: { organization_id, startDate: monthStart },
             defaults: {
                 remaining: 300,
-                organization_id: user.organization_id,
+                organization_id,
                 startDate: monthStart
             }
         });

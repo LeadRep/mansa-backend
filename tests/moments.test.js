@@ -18,11 +18,8 @@ const { fullenrichService } = require('../dist/utils/http/services/fullenrichSer
 const { detectMove } = require('../dist/utils/services/moments/detectMove');
 const { scanMomentsForUser, startScanInBackground, runScheduledMomentScans, getMonthlyCreditCap } = require('../dist/utils/services/moments/scanMoments');
 const { startMomentRun } = require('../dist/controllers/adminControllers/momentRuns');
-const { requireMomentsModule } = require('../dist/middlewares/requireMomentsModule');
 const { userAuth } = require('../dist/middlewares/userAuth');
-const { adminAuth } = require('../dist/middlewares/adminAuth');
 const momentsRoutes = require('../dist/routes/momentsRoutes').default;
-const adminRoutes = require('../dist/routes/adminRoutes').default;
 
 const NOW = new Date('2026-12-24T00:00:00Z');
 const daysAgo = (days, from = NOW) => new Date(from.getTime() - days * 86400000).toISOString();
@@ -74,8 +71,11 @@ test('moves without a start date inside the window are ignored', () => {
 function setup(t, { moments = true, fullenrich = true, pref = { ICP: { geographical_focus: 'Germany' }, BP: {} }, used = 0, pages = [], existing = [], firms = [], setting = null } = {}) {
   const updates = [];
   const created = [];
-  t.mock.method(Users, 'findByPk', async () => ({ id: 'user-1', organization_id: 'org-1' }));
-  t.mock.method(Organizations, 'findByPk', async () => ({ momentsModule: moments, fullenrichModule: fullenrich }));
+  t.mock.method(Users, 'findByPk', async () => ({
+    id: 'user-1',
+    organization_id: 'org-1',
+    organization: { organization_id: 'org-1', featureRows: [{ feature: 'moments', enabled: moments }, { feature: 'fullenrich', enabled: fullenrich }] },
+  }));
   // A plain read-only object: any attempt to save the profile throws.
   t.mock.method(CustomerPref, 'findOne', async () => pref && Object.freeze({ ...pref }));
   t.mock.method(CustomerPref, 'update', async () => { throw new Error('profile must not change'); });
@@ -197,7 +197,11 @@ test('overlapping scans for one organization are refused', async (t) => {
 
 test('the weekly job spends credits only on recently active users', async (t) => {
   const { search } = setup(t);
-  t.mock.method(Organizations, 'findAll', async () => [{ organization_id: 'org-1' }]);
+  t.mock.method(Organizations, 'findAll', async () => [
+    { organization_id: 'org-1', featureRows: [{ feature: 'moments', enabled: true }] },
+    { organization_id: 'off' },
+    { organization_id: 'no-search', featureRows: [{ feature: 'moments', enabled: true }, { feature: 'fullenrich', enabled: false }] },
+  ]);
   t.mock.method(MomentRun, 'findOne', async () => null);
   const findUsers = t.mock.method(Users, 'findAll', async () => []);
   await runScheduledMomentScans();
@@ -223,25 +227,16 @@ test('an invalid cap blocks spending', (t) => {
   }
 });
 
-test('the API needs a login and the switch, and only admins can change the switch', async (t) => {
+test('the API needs a login and the feature', () => {
   // Both guards come before every Moments route.
-  assert.deepEqual(momentsRoutes.stack.slice(0, 2).map((l) => l.handle), [userAuth, requireMomentsModule]);
+  assert.equal(momentsRoutes.stack[0].handle, userAuth);
   assert.ok(momentsRoutes.stack.slice(2).every((l) => l.route));
-  const guard = adminRoutes.stack.findIndex((l) => l.handle === adminAuth);
-  const toggle = adminRoutes.stack.findIndex((l) => l.route?.path === '/organizations/:organizationId/moments-module');
-  assert.ok(guard >= 0 && toggle > guard);
-
   for (const enabled of [false, true]) {
-    t.mock.method(Users, 'findByPk', async () => ({ organization_id: 'org-1' }));
-    t.mock.method(Organizations, 'findByPk', async () => ({ momentsModule: enabled }));
     const res = { status(code) { this.code = code; return this; }, json() { return this; } };
     let passed = false;
-    await requireMomentsModule({ user: { id: 'user-1' } }, res, () => { passed = true; });
-    assert.equal(passed, enabled);
-    assert.equal(res.code, enabled ? undefined : 403);
-    t.mock.restoreAll();
+    momentsRoutes.stack[1].handle({ organization: { features: new Set(enabled ? ['moments'] : ['fullenrich']) } }, res, () => { passed = true; });
+    assert.deepEqual([passed, res.code], [enabled, enabled ? undefined : 403]);
   }
-  assert.equal(Organizations.getAttributes().momentsModule.defaultValue, false);
 });
 
 test('an admin start answers before the scan ends and is recorded as theirs', async (t) => {

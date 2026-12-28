@@ -3,7 +3,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const migration = require('../migrations/20261223090000_enable_fullenrich_by_default');
-const Organizations = require('../dist/models/Organizations').default;
+const { FEATURES } = require('../dist/utils/organizationFeatures');
 const { CustomerPref } = require('../dist/models/CustomerPref');
 const fullenrich = require('../dist/controllers/fullenrich/fullenrichLeadGen');
 const moduleGate = require('../dist/utils/fullenrichModule');
@@ -31,7 +31,7 @@ test('rollout enables existing organizations and sets the database default atomi
     ['bulkUpdate', 'Organizations', { fullenrich_module: true },
       { fullenrich_module: false }, { transaction }],
   ]);
-  assert.equal(Organizations.getAttributes().fullenrichModule.defaultValue, true);
+  assert.equal(FEATURES.fullenrich.default, true);
 
   calls.length = 0;
   await migration.down(queryInterface, { BOOLEAN: 'boolean' });
