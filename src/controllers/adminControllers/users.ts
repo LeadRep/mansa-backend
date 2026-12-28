@@ -188,7 +188,7 @@ export const createAdmin = async (req: Request, res: Response) => {
             firstName,
             lastName,
             role: userRole.ADMIN,
-            orgRole: userRole.ADMIN,
+            orgRole: "owner",
             organization_id: org.organization_id,
             isVerified: true
         });

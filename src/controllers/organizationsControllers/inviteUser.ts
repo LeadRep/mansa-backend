@@ -3,12 +3,15 @@ import Users from "../../models/Users";
 import sendResponse from "../../utils/http/sendResponse";
 import logger from "../../logger";
 import Invitations from "../../models/Invitations";
+import { Op, WhereOptions } from "sequelize";
 import { v4 } from "uuid";
-import crypto from "crypto"; // Add this import
+import crypto from "crypto";
 
 import Organizations from "../../models/Organizations";
 import { sendEmail } from "../../configs/email/emailConfig";
 import {CustomerPref} from "../../models/CustomerPref";
+import { INVITATION_DAYS, invitationExpiry } from "../../utils/invitations";
+import { canJoinByInvitation } from "../../utils/organizationMembership";
 
 function escapeHtml(str: string): string {
   return str
@@ -20,10 +23,10 @@ function escapeHtml(str: string): string {
 }
 
 export async function sendInviteEmail(orgName: string, to: string, inviteLink: string, language: string = 'en') {
-  logger.info(`Sending invite email to: ${to} with link: ${inviteLink} in language: ${language}`);
+  logger.info({ to, language }, "Sending invite email");
 
   const supportEmail = process.env.SUPPORT_EMAIL || "info@leadrep.ai";
-  const expiresDays = "14";
+  const expiresDays = String(INVITATION_DAYS);
 
   const safeOrgName = escapeHtml(orgName);
   const safeInviteLink = escapeHtml(encodeURI(inviteLink));
@@ -107,89 +110,84 @@ export async function sendInviteEmail(orgName: string, to: string, inviteLink: s
   );
 }
 
+export type InvitationRefusal = "member" | "has_account" | "too_soon" | "daily_limit";
+
+const RESEND_AFTER_MS = 60 * 1000;
+const DAILY_LIMIT = 50;
+
+/** Creates the invitation, or renews the earlier one for this email, and sends the link. */
+export const sendInvitation = async ({ organization, email, firstName, lastName, role = "member", inviterId, language, limited = true, onCreate }: {
+  organization: any;
+  email: string;
+  firstName?: string;
+  lastName?: string;
+  role?: string;
+  inviterId: string;
+  language?: string;
+  /** Workspace admins can only send so many, so the form can't be used for spam. */
+  limited?: boolean;
+  /** Saved with a new invitation and kept when it is sent again. */
+  onCreate?: { initial_allowance?: number; app_settings?: JSON };
+}): Promise<InvitationRefusal | null> => {
+  const { organization_id } = organization;
+  const account = await Users.findOne({ where: { email } });
+  if (account?.organization_id === organization_id) return "member";
+  if (account && !(await canJoinByInvitation(account))) return "has_account";
+
+  // One row per person and organization, whatever happened to the earlier invitation.
+  const earlier = await Invitations.findOne({ where: { organization_id, email } });
+  if (limited) {
+    if (earlier?.status === "pending" && Date.now() - new Date(earlier.updatedAt).getTime() < RESEND_AFTER_MS) return "too_soon";
+    const since = new Date(Date.now() - 24 * 60 * 60 * 1000);
+    const sentToday = await Invitations.count({ where: { organization_id, updatedAt: { [Op.gt]: since } } as WhereOptions });
+    if (sentToday >= DAILY_LIMIT) return "daily_limit";
+  }
+
+  const token = crypto.randomBytes(32).toString("hex");
+  const values = { role, inviter_id: inviterId, token, status: "pending" as const, expiryAt: invitationExpiry() };
+  if (earlier) {
+    await earlier.update({ ...values, ...(firstName ? { firstName } : {}), ...(lastName ? { lastName } : {}) });
+  } else {
+    await Invitations.create({ ...onCreate, ...values, invitation_id: v4(), organization_id, email, firstName, lastName });
+  }
+  await sendInviteEmail(organization.name, email, `${process.env.APP_DOMAIN}/accept-invite?token=${token}`, language);
+  return null;
+};
+
+export const INVITATION_REFUSALS: Record<InvitationRefusal, [number, string]> = {
+  member: [409, "User is already a member"],
+  has_account: [409, "This person already has an account that can't be moved to your organization"],
+  too_soon: [429, "Wait a minute before sending this invitation again"],
+  daily_limit: [429, "Your organization has reached its daily limit of invitations"],
+};
 
 export const inviteUser = async (request: Request, response: Response) => {
-    try {
-        const userId = request.user?.id;
-        const { organization_id } = request.params;
-        const { email, firstName, lastName, role } = request.body;
-        const normalizeEmail = email?.trim().toLowerCase();
-        logger.info(
-            {
-                organization_id,
-                email: normalizeEmail,
-                role,
-            },
-            "inviteUser request received"
-        );
+  try {
+    const userId = request.user!.id;
+    const { organization_id } = request.params;
+    const { firstName, lastName, role } = request.body;
+    const email = typeof request.body.email === "string" ? request.body.email.trim().toLowerCase() : "";
 
-        if (!organization_id || !email) {
-            return sendResponse(response, 400, "Organization ID and email are required");
-        }
-
-        if (role !== undefined && !["admin", "member"].includes(role)) {
-            return sendResponse(response, 400, "Role must be admin or member");
-        }
-
-        const organization = await Organizations.findOne({
-            where: { organization_id: organization_id }
-        })
-
-        if (!organization) {
-            return sendResponse(response, 400, "Organization not found");
-        }
-
-        const inviterPref = await CustomerPref.findOne({
-          where: {
-            userId: userId
-          }
-        })
-
-      const preferredLanguage = inviterPref?.appSettings?.preferredLanguage || 'en';
-
-
-      // Check if user already exists
-        const existing = await Users.findOne({
-            where: { email: normalizeEmail, organization_id }
-        });
-        if (existing) {
-            return sendResponse(response, 409, "User is already a member");
-        }
-
-        const token = crypto.randomBytes(32).toString("hex");
-        const existingInvite = await Invitations.findOne({
-            where: {
-                email: normalizeEmail,
-                organization_id,
-                status: "pending"
-            }
-        });
-        if (existingInvite) {
-            await existingInvite.update({
-                token: token,
-                inviter_id: userId,
-                status: "pending"
-                // Add other fields to update if needed
-            });
-        } else {
-            await Invitations.create({
-                invitation_id: v4(),
-                organization_id: organization_id,
-                email: normalizeEmail,
-                firstName: firstName,
-                lastName: lastName,
-                role: role,
-                inviter_id: userId,
-                token: token,
-                status: "pending"
-            });
-        }
-
-        const inviteLink = `${process.env.APP_DOMAIN}/accept-invite?token=${token}`;
-        await sendInviteEmail(organization.name, normalizeEmail, inviteLink, preferredLanguage);
-        return sendResponse(response, 200, "Invitation sent successfully");
-    } catch (error: any) {
-        logger.error(error, "Invite User Error:");
-        return sendResponse(response, 500, "Internal Server Error");
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      return sendResponse(response, 400, "A valid email is required");
     }
+    if (role !== undefined && !["admin", "member"].includes(role)) {
+      return sendResponse(response, 400, "Role must be admin or member");
+    }
+    const organization = await Organizations.findOne({ where: { organization_id } });
+    if (!organization) {
+      return sendResponse(response, 400, "Organization not found");
+    }
+
+    const inviterPref = await CustomerPref.findOne({ where: { userId } });
+    const language = (inviterPref?.appSettings as any)?.preferredLanguage || "en";
+    const refused = await sendInvitation({ organization, email, firstName, lastName, role, inviterId: userId, language });
+    if (refused) {
+      return sendResponse(response, ...INVITATION_REFUSALS[refused], { reason: refused });
+    }
+    return sendResponse(response, 200, "Invitation sent successfully");
+  } catch (error: any) {
+    logger.error(error, "Invite User Error:");
+    return sendResponse(response, 500, "Internal Server Error");
+  }
 };

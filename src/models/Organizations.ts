@@ -12,6 +12,8 @@ export interface OrganizationsAttributes {
     subscriptionStartDate?: Date;
     subscriptionEndDate?: Date;
     nextRefresh?: Date;
+    /** The targeting the organization was onboarded with. */
+    defaultTargeting?: { ICP: Record<string, unknown>; BP: Record<string, unknown> } | null;
 }
 
 export class Organizations extends Model<OrganizationsAttributes> {
@@ -79,6 +81,11 @@ Organizations.init(
             isDate: true,
           },
           field: "next_refresh",
+        },
+        defaultTargeting: {
+          type: DataTypes.JSONB,
+          allowNull: true,
+          field: "default_targeting",
         },
     },
     {

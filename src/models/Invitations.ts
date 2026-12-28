@@ -12,7 +12,7 @@ interface InvitationAttributes {
     role: string;
     inviter_id: string;
     token: string;
-    status: "pending" | "accepted" | "declined";
+    status: "pending" | "accepted" | "declined" | "cancelled";
     expiryAt?: Date | null;
     ICP?: JSON;
     BP?: JSON;

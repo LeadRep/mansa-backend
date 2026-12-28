@@ -274,3 +274,4 @@ the user's admin page (`Organizations.investment_firm`).
 
 The directory tests that need a database run with `FIRM_DIRECTORY_DB_TESTS=1`
 on a local database whose name ends in `_test`.
+The member and invitation tests do the same with `ORGANIZATION_DB_TESTS=1`.

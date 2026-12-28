@@ -70,7 +70,7 @@ export const registerUserWithOrganization = async (req: Request, res: Response) 
           country: user.country || null,
           city: user.city || null,
           role: userRole.USER,
-          orgRole: userRole.ADMIN,
+          orgRole: "owner",
           isBlocked: null,
           organization_id: org.organization_id,
       };

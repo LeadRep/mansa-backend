@@ -75,9 +75,9 @@ test('a feature guard follows the organization, and only institutional leads ope
 
 test('organization routes accept members of that organization, and only admins for changes', () => {
   const request = (role, organization_id = 'o1') => ({ params: { organization_id: 'o1' }, organization: { organization_id, role } });
-  const expected = { getOrganization: 'member', updateOrganization: 'admin', inviteUser: 'admin', updateMemberRole: 'admin' };
+  const expected = { getOrganization: 'member', updateOrganization: 'admin', inviteUser: 'admin', updateMemberRole: 'admin', listInvitations: 'admin', cancelInvitation: 'admin', removeOrganizationMember: 'admin' };
   const routes = organizationsRoutes.stack.map(({ route }) => route.stack.map((layer) => layer.handle));
-  assert.equal(routes.length, 4);
+  assert.deepEqual(routes.map((handlers) => handlers[2].name).sort(), Object.keys(expected).sort());
   for (const [login, guard, handler] of routes) {
     assert.equal(login, userAuth);
     assert.equal(run(guard, request('admin')), true);

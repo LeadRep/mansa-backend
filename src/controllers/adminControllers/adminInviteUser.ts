@@ -2,11 +2,8 @@ import { Request, Response } from "express";
 import sendResponse from "../../utils/http/sendResponse";
 import logger from "../../logger";
 import Users from "../../models/Users";
-import Invitations from "../../models/Invitations";
-import {sendInviteEmail} from "../organizationsControllers/inviteUser";
+import { INVITATION_REFUSALS, sendInvitation } from "../organizationsControllers/inviteUser";
 import Organizations from "../../models/Organizations";
-import crypto from "crypto";
-import {v4} from "uuid";
 
 export const adminInviteUser = async (request: Request, response: Response) => {
   try {
@@ -52,57 +49,19 @@ export const adminInviteUser = async (request: Request, response: Response) => {
       return sendResponse(response, 404, "Organization not found");
     }
 
-    // Check if user already exists in the organization
-    const existing = await Users.findOne({
-      where: { email: normalizeEmail, organization_id }
+    const refused = await sendInvitation({
+      organization,
+      email: normalizeEmail,
+      firstName,
+      lastName,
+      role,
+      inviterId: adminUserId!,
+      language,
+      limited: false,
     });
-
-    if (existing) {
-      return sendResponse(response, 409, "User is already a member of this organization");
+    if (refused) {
+      return sendResponse(response, ...INVITATION_REFUSALS[refused]);
     }
-
-    // Generate invitation token
-    const token = crypto.randomBytes(32).toString("hex");
-
-    // Check for existing pending invitation
-    const existingInvite = await Invitations.findOne({
-      where: {
-        email: normalizeEmail,
-        organization_id,
-        status: "pending"
-      }
-    });
-
-    if (existingInvite) {
-      // Update existing invitation
-      await existingInvite.update({
-        token: token,
-        firstName: firstName,
-        lastName: lastName,
-        role: role,
-        inviter_id: adminUserId,
-        status: "pending",
-      });
-      logger.info(`Updated existing invitation for ${normalizeEmail} to organization ${organization_id}`);
-    } else {
-      // Create new invitation
-      await Invitations.create({
-        invitation_id: v4(),
-        organization_id: organization_id,
-        email: normalizeEmail,
-        firstName: firstName,
-        lastName: lastName,
-        role: role,
-        inviter_id: adminUserId,
-        token: token,
-        status: "pending"
-      });
-      logger.info(`Created new invitation for ${normalizeEmail} to organization ${organization_id}`);
-    }
-
-    // Send invitation email
-    const inviteLink = `${process.env.APP_DOMAIN}/accept-invite?token=${token}`;
-    await sendInviteEmail(organization.name, normalizeEmail, inviteLink, language);
 
     logger.info(`Invitation email sent to ${normalizeEmail} for organization ${organization.name}`);
     return sendResponse(response, 200, "Invitation sent successfully");
