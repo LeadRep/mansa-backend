@@ -241,6 +241,9 @@ secret in `STRIPE_WEBHOOK_SECRET`, and send these events:
 - `customer.subscription.updated`
 - `customer.subscription.deleted`
 
+Buying another plan cancels the previous subscription once the new one is paid.
+Unused time is credited to the next invoice.
+
 A late payment keeps the plan while Stripe retries. When the subscription is
 cancelled or stays unpaid, the plan becomes `free`. A plan set in the admin page
 is not linked to Stripe, so an admin also has to end it. The nightly refresh

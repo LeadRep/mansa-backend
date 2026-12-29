@@ -14,7 +14,7 @@ const load = Module._load;
 Module._load = function (name, ...rest) {
   return name === 'stripe' ? () => stripe : load.call(this, name, ...rest);
 };
-const { successPayment } = require('../dist/controllers/paymentControllers/pay');
+const { payment: startPayment, successPayment } = require('../dist/controllers/paymentControllers/pay');
 const { customerPreferenceAllowanceRefresh } = require('../dist/utils/services/customerPreferenceAllowanceRefresh');
 const { stripeWebhook } = require('../dist/controllers/paymentControllers/stripeWebhook');
 const { newUserSequence } = require('../dist/utils/services/newUserSequence');
@@ -52,6 +52,7 @@ const setupPayment = (t, { payment = { id: 'p1', status: '', session_id: 'cs_1',
   t.mock.method(Users, 'findByPk', async () => ({ organization_id: 'o1', update: async () => {} }));
   t.mock.method(Users, 'findOne', async () => ({ get: () => ({ id: 'me', password: 'hash', organization: { plan: 'Team-Monthly' } }) }));
   t.mock.method(NewUsersSequence, 'destroy', async () => 0);
+  t.mock.method(Payment, 'findByPk', async () => null);
   return {
     find: t.mock.method(Payment, 'findOne', async () => payment),
     claim: t.mock.method(Payment, 'update', async () => [claimed]),
@@ -210,6 +211,59 @@ test('ending one of two subscriptions keeps the plan of the other', async (t) =>
     ['new', 'older', 'old']);
   await send('customer.subscription.deleted', 'new');
   assert.deepEqual([org.plan, org.stripeSubscriptionId], ['Growth-Monthly', 'old']);
+});
+
+test('buying another plan ends the previous subscription, and an old checkout ends nothing', async (t) => {
+  const inStripe = { new: subscription('new', 'active'), old: subscription('old', 'active', 5900), late: subscription('late', 'past_due', 5900), gone: subscription('gone', 'canceled') };
+  setupOrganizations(t, [{ plan: 'Team-Monthly', stripeSubscriptionId: 'new' }], inStripe, ['new', 'old', 'late', 'gone']);
+  let checkout = 'old';
+  const paid = { id: 'p1', status: 'paid' };
+  t.mock.method(Payment, 'findOne', async () => paid);
+  t.mock.method(Payment, 'findByPk', async () => ({ session: { subscription: checkout } }));
+  stripe.subscriptions.cancel = t.mock.fn(async () => { throw new Error('Stripe is unavailable'); });
+  const cancelled = () => stripe.subscriptions.cancel.mock.calls.map((call) => call.arguments);
+
+  assert.equal(await send('checkout.session.completed', 'cs_1'), 200);
+  assert.deepEqual(cancelled(), []);
+
+  // Stripe sends the event again when cancelling failed.
+  checkout = 'new';
+  assert.equal(await send('checkout.session.completed', 'cs_1'), 500);
+  stripe.subscriptions.cancel = t.mock.fn(async (id) => { inStripe[id] = subscription(id, 'canceled'); });
+  assert.equal(await send('checkout.session.completed', 'cs_1'), 200);
+  assert.deepEqual(cancelled(), [['old', { prorate: true, invoice_now: true }], ['late', { prorate: false, invoice_now: false }]]);
+  assert.equal(await send('checkout.session.completed', 'cs_1'), 200);
+  assert.equal(cancelled().length, 2);
+
+  // If the new one has ended meanwhile, the other stays.
+  Object.assign(inStripe, { new: subscription('new', 'canceled'), old: subscription('old', 'active', 5900) });
+  await send('checkout.session.completed', 'cs_1');
+  assert.equal(cancelled().length, 2);
+});
+
+test('a checkout reuses the customer, and the same plan cannot be bought twice', async (t) => {
+  process.env.DEV_TEAM_MONTHLY_PRICE_ID = 'price';
+  const inStripe = { sub_1: subscription('sub_1', 'active') };
+  setupOrganizations(t, [], inStripe, ['sub_1', 'missing']);
+  const retrieve = stripe.subscriptions.retrieve;
+  stripe.subscriptions.retrieve = async (id) => {
+    if (id === 'missing') throw Object.assign(new Error('No such subscription'), { code: 'resource_missing' });
+    return retrieve(id);
+  };
+  t.mock.method(Payment, 'create', async () => {});
+  stripe.checkout.sessions.create = t.mock.fn(async () => ({ id: 'cs_1' }));
+  const buy = async (plan) => {
+    const response = reply();
+    await startPayment({ user: { id: 'me' }, organization: { organization_id: 'o1' }, body: { plan } }, response);
+    return [response.code, stripe.checkout.sessions.create.mock.calls.at(-1)?.arguments[0].customer];
+  };
+  assert.deepEqual(await buy(149), [409, undefined]);
+  assert.deepEqual(await buy(59), [undefined, 'cus_1']);
+  inStripe.sub_1.cancel_at_period_end = true;
+  assert.deepEqual(await buy(149), [undefined, 'cus_1']);
+  inStripe.sub_1 = subscription('sub_1', 'canceled');
+  assert.deepEqual(await buy(149), [undefined, undefined]);
+  assert.equal(stripe.checkout.sessions.create.mock.calls.length, 3);
 });
 
 test('events of a replaced subscription or a plan set by an admin are ignored, and failures are retried', async (t) => {

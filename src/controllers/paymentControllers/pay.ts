@@ -6,7 +6,7 @@ import Payment from "../../models/Payments";
 import { v4 } from "uuid";
 import sendResponse from "../../utils/http/sendResponse";
 import logger from "../../logger";
-import { activateCheckout } from "../../utils/services/subscriptions";
+import { activateCheckout, cancelReplacedSubscriptions, liveSubscriptions } from "../../utils/services/subscriptions";
 import { paidPlanOf } from "../../utils/organizationPlan";
 import { isProdEnv } from "../../utils/env";
 import { organizationContextInclude, organizationForClient } from "../../utils/organizationContext";
@@ -14,7 +14,7 @@ import { organizationContextInclude, organizationForClient } from "../../utils/o
 dotenv.config();
 const stripe = require("stripe")(process.env.STRIPE_SECRET_KEY);
 
-export const stripeSession = async (plan: string) => {
+export const stripeSession = async (plan: string, replaced?: any) => {
   try {
     const session = await stripe.checkout.sessions.create({
       mode: "subscription",
@@ -25,6 +25,15 @@ export const stripeSession = async (plan: string) => {
           quantity: 1,
         },
       ],
+      // The same customer, so the credit for the replaced plan counts for the new one.
+      ...(replaced && {
+        customer: replaced.customer,
+        custom_text: {
+          submit: {
+            message: "This replaces your current plan, which ends right away. Unused time is credited to your next invoice.",
+          },
+        },
+      }),
       success_url: `${process.env.APP_DOMAIN}/successful-payment?session_id={CHECKOUT_SESSION_ID}`,
       cancel_url: `${process.env.APP_DOMAIN}/cancel-payment`,
     });
@@ -120,7 +129,13 @@ export const payment = async (request: JwtPayload, response: Response) => {
   }
 
   try {
-    const session = await stripeSession(planId);
+    const organizationId = request.organization?.organization_id;
+    const [current] = organizationId ? await liveSubscriptions(organizationId) : [];
+    const ending = current?.cancel_at_period_end || current?.cancel_at;
+    if (current && !ending && current.items?.data?.[0]?.price?.id === planId) {
+      return sendResponse(response, 409, "Your organization is already on this plan.");
+    }
+    const session = await stripeSession(planId, current);
     await Payment.create({
       id: v4(),
       user_id: userId,
@@ -185,6 +200,10 @@ export const successPayment = async (
     if (result === "unknown_plan") {
       return sendResponse(response, 500, "Your payment was received, but we couldn't activate your plan. Please contact support.");
     }
+    // The plan is active either way. The webhook tries again if this fails.
+    await cancelReplacedSubscriptions(ownPayment).catch((error: unknown) => {
+      logger.error({ err: error, userId }, "Could not cancel the replaced subscription");
+    });
     return sendResponse(response, 200, "Payment Successful", { user: await paidUser(userId) });
   } catch (error: any) {
     logger.error(error, "Error in successPayment:");

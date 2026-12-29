@@ -2,7 +2,7 @@ import dotenv from "dotenv";
 import { Request, Response } from "express";
 import logger from "../../logger";
 import Payment from "../../models/Payments";
-import { activateCheckout, syncSubscription } from "../../utils/services/subscriptions";
+import { activateCheckout, cancelReplacedSubscriptions, syncSubscription } from "../../utils/services/subscriptions";
 
 dotenv.config();
 const stripe = require("stripe")(process.env.STRIPE_SECRET_KEY);
@@ -32,6 +32,7 @@ export const stripeWebhook = async (request: Request, response: Response) => {
       case "checkout.session.async_payment_succeeded": {
         const payment = await Payment.findOne({ where: { session_id: id } });
         const result = payment ? await activateCheckout(payment) : "not_ours";
+        if (payment && (result === "activated" || result === "already_active")) await cancelReplacedSubscriptions(payment);
         logger.info({ eventId, type, result }, "Stripe checkout processed");
         break;
       }

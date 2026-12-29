@@ -56,6 +56,48 @@ const describe = (subscription: any) => {
 
 const inOneMonth = (from?: Date) => moment(from).add(1, "month").startOf("day").toDate();
 
+/** Every subscription members of the organization bought that still runs, newest first. */
+export const liveSubscriptions = async (organizationId: string, transaction?: Transaction): Promise<any[]> => {
+  const members = await Users.findAll({ where: { organization_id: organizationId }, attributes: ["id"], transaction });
+  const payments = await Payment.findAll({
+    where: { user_id: { [Op.in]: members.map(({ id }) => id) }, status: "paid" },
+    order: [["plan_start_date", "DESC"]],
+    transaction,
+  });
+  const live = [];
+  for (const id of new Set(payments.map(({ session }) => (session as any)?.subscription).filter(Boolean))) {
+    try {
+      const subscription = await stripe.subscriptions.retrieve(id);
+      if (KEEPS_PLAN.includes(subscription.status)) live.push(subscription);
+    } catch (error: any) {
+      if (error?.code !== "resource_missing") throw error;
+    }
+  }
+  return live;
+};
+
+/**
+ * Ends the subscriptions a new one replaces, so nobody pays twice. Unused time is credited to
+ * the customer's next invoice. Safe to repeat, and does nothing for an old checkout.
+ */
+export const cancelReplacedSubscriptions = async (payment: Payment) => {
+  // Read again: activating the checkout has just saved the session with its subscription.
+  const saved = await Payment.findByPk(payment.id);
+  const current = (saved?.session as any)?.subscription;
+  const organization = current && (await Organizations.findOne({ where: { stripeSubscriptionId: current } }));
+  if (!organization) return;
+
+  const live = await liveSubscriptions(organization.organization_id);
+  if (!live.some(({ id }) => id === current)) return;
+  for (const { id, status } of live) {
+    if (id === current) continue;
+    // Time that was never paid for isn't credited.
+    const prorate = PAID.includes(status);
+    await stripe.subscriptions.cancel(id, { prorate, invoice_now: prorate });
+    logger.info({ organizationId: organization.organization_id, replaced: id, by: current }, "Replaced subscription cancelled");
+  }
+};
+
 export type CheckoutResult = "activated" | "already_active" | "unpaid" | "unknown_plan";
 
 /** Gives the buyer's organization the plan of a finished checkout, once. */
@@ -120,22 +162,6 @@ export const activateCheckout = async (payment: Payment): Promise<CheckoutResult
   return "activated";
 };
 
-/** Another subscription the organization still pays for, such as the one it had before changing plans. */
-const findOtherSubscription = async (organizationId: string, endedId: string, transaction: Transaction) => {
-  const members = await Users.findAll({ where: { organization_id: organizationId }, attributes: ["id"], transaction });
-  const payments = await Payment.findAll({
-    where: { user_id: { [Op.in]: members.map(({ id }) => id) }, status: "paid" },
-    order: [["plan_start_date", "DESC"]],
-    transaction,
-  });
-  const ids = new Set(payments.map(({ session }) => (session as any)?.subscription).filter((id) => id && id !== endedId));
-  for (const id of ids) {
-    const subscription = await stripe.subscriptions.retrieve(id);
-    if (KEEPS_PLAN.includes(subscription.status)) return subscription;
-  }
-  return null;
-};
-
 /**
  * Brings the organization in line with its subscription as it is in Stripe right now, so it
  * doesn't matter if events arrive late, twice or in the wrong order. Returns the plan and
@@ -154,7 +180,7 @@ export const syncSubscription = (subscriptionId: string) =>
 
     let subscription = await stripe.subscriptions.retrieve(subscriptionId);
     if (ENDED.includes(subscription.status)) {
-      const other = await findOtherSubscription(organizationId, subscriptionId, transaction);
+      const [other] = await liveSubscriptions(organizationId, transaction);
       if (!other) {
         if (isPaidPlan(organization.plan)) {
           logger.info({ organizationId, plan: organization.plan, status: subscription.status }, "Subscription ended, plan set to free");
