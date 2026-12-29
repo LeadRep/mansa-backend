@@ -8,7 +8,7 @@ export const isPaidPlan = (plan?: string | null): boolean =>
 export const organizationPlanInclude = {
   model: Organizations,
   as: "organization",
-  attributes: ["organization_id", "plan", "nextRefresh"],
+  attributes: ["organization_id", "plan", "nextRefresh", "subscriptionStartDate"],
   required: false,
 };
 

@@ -46,9 +46,6 @@ export const AcceptInvite = async (request: Request, response: Response) => {
       organization_id: invitation.organization_id,
       orgRole: invitation.role || "member",
       companyName: organization?.name,
-      subscriptionName: organization?.plan || "free",
-      subscriptionStartDate: organization?.subscriptionStartDate || null,
-      subscriptionEndDate: organization?.subscriptionEndDate || null,
     };
     // The plan may have been upgraded since the invitation was sent.
     const allowance = Math.max(

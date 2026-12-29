@@ -230,6 +230,34 @@ accounts. Run the `LoginLinkTokens` migration and deploy the backend and
 frontend together. Links in emails sent before this change no longer sign
 users in; they lead to the normal sign-in page.
 
+## Plans and Stripe
+
+The plan belongs to the organization. `POST /v1/stripe/webhook` keeps it in line
+with Stripe. Add that address as a webhook endpoint in Stripe, put its signing
+secret in `STRIPE_WEBHOOK_SECRET`, and send these events:
+
+- `checkout.session.completed`
+- `checkout.session.async_payment_succeeded`
+- `customer.subscription.updated`
+- `customer.subscription.deleted`
+
+Buying another plan cancels the previous subscription once the new one is paid.
+Unused time is credited to the next invoice.
+
+A late payment keeps the plan while Stripe retries. When the subscription is
+cancelled or stays unpaid, the plan becomes `free`. A plan set in the admin page
+is not linked to Stripe, so an admin also has to end it. The nightly refresh
+checks Stripe too, in case an event was missed.
+
+The first version with the webhook needs one migration before it starts and one
+after, because older versions can't load users without the removed columns:
+
+```bash
+npm run build && npm run migrate -- --to 20261229100000_link_organizations_to_stripe.js
+# restart the backend, then:
+npm run migrate
+```
+
 ## Investment firm directory
 
 `InvestmentFirms` lists investment companies worldwide, separately from

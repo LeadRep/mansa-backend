@@ -26,6 +26,7 @@ import { runScheduledMomentScans } from "./utils/services/moments/scanMoments";
 import { runWeeklyFirmNews } from "./utils/services/moments/firmNews";
 import { runWeeklyBriefs } from "./utils/services/moments/weeklyBrief";
 import { fullenrichWebhook } from "./controllers/fullenrich/fullenrichController";
+import { stripeWebhook } from "./controllers/paymentControllers/stripeWebhook";
 dotenv.config();
 
 const app = express();
@@ -36,6 +37,7 @@ app.post(
   express.raw({ type: "application/json", limit: "2mb" }),
   fullenrichWebhook
 );
+app.post("/v1/stripe/webhook", express.raw({ type: "application/json", limit: "2mb" }), stripeWebhook);
 app.use(json());
 app.use(urlencoded({ extended: true }));
 const allowedOrigins: string[] = [];

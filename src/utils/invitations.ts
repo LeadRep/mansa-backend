@@ -15,7 +15,7 @@ export const findOpenInvitation = async (token: unknown) =>
           {
             model: Organizations,
             as: "organization",
-            attributes: ["organization_id", "name", "website", "address", "country", "city", "plan", "subscriptionStartDate", "subscriptionEndDate", "defaultTargeting"],
+            attributes: ["organization_id", "name", "website", "address", "country", "city", "plan", "defaultTargeting"],
           },
         ],
       })

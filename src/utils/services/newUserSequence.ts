@@ -1,5 +1,6 @@
 import dotenv from "dotenv";
 import Users from "../../models/Users";
+import Invitations from "../../models/Invitations";
 import NewUsersSequence, {
   SequenceStatus,
 } from "../../models/NewUsersSequence";
@@ -16,12 +17,16 @@ export const newUserSequence = async () => {
   logger.info("Running newUserSequence...");
   try {
     //   if (process.env.ENV === "production") {
-    const unsubscribedUsers = (await Users.findAll({
-      where: {
-        subscriptionName: null,
-      },
-      include: [organizationPlanInclude],
-    })).filter((user) => !paidPlanOf(user));
+    // These emails are for people who signed up themselves and never had a plan: not for
+    // former customers, and not for people who joined by invitation.
+    const [users, invited] = await Promise.all([
+      Users.findAll({ include: [organizationPlanInclude] }),
+      Invitations.findAll({ where: { status: "accepted" }, attributes: ["email"] }),
+    ]);
+    const invitedEmails = new Set(invited.map(({ email }) => email.toLowerCase()));
+    const unsubscribedUsers = users.filter((user: any) =>
+      !paidPlanOf(user) && !user.organization?.subscriptionStartDate && !invitedEmails.has(user.email?.toLowerCase())
+    );
 
     logger.info(`${unsubscribedUsers.length} unsubscribed users found`);
     for (const user of unsubscribedUsers) {
