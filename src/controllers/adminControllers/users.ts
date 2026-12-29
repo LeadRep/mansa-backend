@@ -111,6 +111,8 @@ export const updateUser = async (req: Request, res: Response) => {
             if (plan === organization.plan) return;
             await organization.update({
                 plan,
+                // From now on Stripe no longer changes this plan.
+                stripeSubscriptionId: null,
                 nextRefresh: isPaidPlan(plan)
                     ? organization.nextRefresh ?? moment().add(1, "month").startOf("day").toDate()
                     : null,

@@ -26,9 +26,6 @@ export interface UsersAttributes {
   city?: string;
   bio?: string;
   password: string;
-  subscriptionName?: string | null;
-  subscriptionStartDate?: Date;
-  subscriptionEndDate?: Date;
   lastSeen?: Date | null;
   isVerified: boolean;
   isBlocked: Date | null;
@@ -129,27 +126,6 @@ Users.init(
       type: DataTypes.STRING,
       allowNull: false,
       defaultValue: null,
-    },
-    subscriptionName: {
-      type: DataTypes.STRING,
-      allowNull: true,
-      defaultValue: null,
-    },
-    subscriptionStartDate: {
-      type: DataTypes.DATE,
-      allowNull: true,
-      defaultValue: null,
-      validate: {
-        isDate: true,
-      },
-    },
-    subscriptionEndDate: {
-      type: DataTypes.DATE,
-      allowNull: true,
-      defaultValue: null,
-      validate: {
-        isDate: true,
-      },
     },
     lastSeen: {
       type: DataTypes.DATE,

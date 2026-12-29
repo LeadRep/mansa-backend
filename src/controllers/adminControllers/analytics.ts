@@ -3,6 +3,7 @@ import Users from "../../models/Users";
 import Payment from "../../models/Payments";
 import { Op, Sequelize } from "sequelize";
 import { getSocket } from "../../utils/socket";
+import { organizationPlanInclude, paidPlanOf } from "../../utils/organizationPlan";
 const stripe = require("stripe")(process.env.STRIPE_SECRET_KEY);
 
 // Helper: sum active subscriptions from Stripe to compute MRR
@@ -161,10 +162,8 @@ export const getUserMetrics = async (req: Request, res: Response) => {
 
 export const getSubscribedUsers = async (req: Request, res: Response) => {
   try {
-    const now = new Date();
-    const count = await Users.count({
-      where: { subscriptionEndDate: { [Op.gt]: now } },
-    });
+    const users = await Users.findAll({ attributes: ["id"], include: [organizationPlanInclude] });
+    const count = users.filter((user) => paidPlanOf(user)).length;
     return res.json({ success: true, data: { subscribedUsers: count } });
   } catch (error: any) {
     console.error(error);

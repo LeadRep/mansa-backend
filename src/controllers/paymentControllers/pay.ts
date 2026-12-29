@@ -4,16 +4,10 @@ import dotenv from "dotenv";
 import { JwtPayload } from "jsonwebtoken";
 import Payment from "../../models/Payments";
 import { v4 } from "uuid";
-import moment from "moment";
 import sendResponse from "../../utils/http/sendResponse";
-import NewUsersSequence from "../../models/NewUsersSequence";
 import logger from "../../logger";
-import { runLeadGeneration } from "../leadsController/leadGenSelector";
-import { grantMonthlyAllowance } from "../../utils/services/monthlyAllowance";
+import { activateCheckout } from "../../utils/services/subscriptions";
 import { paidPlanOf } from "../../utils/organizationPlan";
-import { database } from "../../configs/database/database";
-import { Op } from "sequelize";
-import Organizations from "../../models/Organizations";
 import { isProdEnv } from "../../utils/env";
 import { organizationContextInclude, organizationForClient } from "../../utils/organizationContext";
 
@@ -183,123 +177,15 @@ export const successPayment = async (
     if (!ownPayment) {
       return sendResponse(response, 404, "Payment not found");
     }
-    if (ownPayment.status === "paid") {
-      return sendResponse(response, 200, "Payment Successful", { user: await paidUser(userId) });
-    }
-
-    const session = await stripe.checkout.sessions.retrieve(sessionID);
-    if (session.payment_status === "paid") {
-      const subscriptionId = session.subscription;
-      const subscription = await stripe.subscriptions.retrieve(subscriptionId);
-      const planId = subscription.plan.id;
-
-      const amount = subscription.plan.amount ?? 0;
-      let planType = "";
-      if (amount === 1400) planType = "Basic-Monthly";
-      if (amount === 15000) planType = "Basic-Yearly";
-      if (amount === 2900) planType = "Starter-Monthly";
-      if (amount === 30000) planType = "Starter-Yearly";
-      if (amount === 5900) planType = "Growth-Monthly";
-      if (amount === 59900) planType = "Growth-Yearly";
-      if (amount === 14900) planType = "Team-Monthly";
-      if (amount === 149900) planType = "Team-Yearly";
-      if (amount === 34900) planType = "Scale-Monthly";
-      if (amount === 349000) planType = "Scale-Yearly";
-      if(amount === 199900) planType = "SalesRep-Monthly";
-      if(amount === 1999000) planType = "SalesRep-Yearly";
-       if(amount === 899900) planType = "SalesTeam-Monthly";
-      if(amount === 8999000) planType = "SalesTeam-Yearly";
-      if(amount === 1799900) planType = "SalesScale-Monthly";
-      if(amount === 17999000) planType = "SalesScale-Yearly";
-
-      if (!planType) {
-        // Stop before the payment is marked as used, so it can be verified again after a fix.
-        logger.error({ userId, planId, amount }, "Paid subscription has no matching plan");
-        return sendResponse(response, 500, "Your payment was received, but we couldn't activate your plan. Please contact support.");
-      }
-
-      const startDate = new Date(
-        moment.unix(subscription.start_date).toDate().toISOString(),
-      );
-      let endDate: Date;
-      if (subscription.plan.interval === "month") {
-        endDate = moment(startDate).add(1, "month").toDate();
-      } else {
-        endDate = moment(startDate).add(1, "year").toDate();
-      }
-      const durationInMilliseconds = endDate.getTime() - startDate.getTime();
-      const durationInDays = moment
-        .duration(durationInMilliseconds, "milliseconds")
-        .asDays();
-
-      const activated = await database.transaction(async (transaction) => {
-        // The status check makes sure two requests at once can't both grant the plan.
-        const [claimed] = await Payment.update(
-          {
-            session,
-            plan_id: planId,
-            plan_type: planType,
-            status: session.payment_status,
-            plan_start_date: startDate,
-            plan_end_date: endDate,
-            plan_duration: String(durationInDays),
-            customer_id: subscription.customer,
-          },
-          {
-            where: {
-              id: ownPayment.id,
-              [Op.or]: [{ status: null }, { status: { [Op.ne]: "paid" } }],
-            } as any,
-            transaction,
-          },
-        );
-        if (!claimed) return false;
-
-        const user = await Users.findByPk(userId, { transaction });
-        if (!user) throw new Error("User not found");
-        await user.update(
-          {
-            subscriptionStartDate: startDate,
-            subscriptionEndDate: endDate,
-            subscriptionName: planType,
-          },
-          { transaction },
-        );
-        await Organizations.update(
-          {
-            plan: planType,
-            subscriptionStartDate: startDate,
-            subscriptionEndDate: endDate,
-            nextRefresh: moment(startDate).add(1, "month").startOf("day").toDate(),
-          },
-          { where: { organization_id: user.organization_id }, transaction },
-        );
-        await grantMonthlyAllowance(user.organization_id, planType, transaction);
-        return true;
-      });
-      if (!activated) {
-        return sendResponse(response, 200, "Payment Successful", { user: await paidUser(userId) });
-      }
-
-      const userInSequence = await NewUsersSequence.findOne({
-        where: { user_id: userId },
-      });
-      if (userInSequence) {
-        await NewUsersSequence.destroy({ where: { user_id: userId } });
-      }
-
-      sendResponse(response, 200, "Payment Successful", { user: await paidUser(userId) });
-      runLeadGeneration(userId, 24, false, false, "payment").catch((error: unknown) => {
-        logger.error({ err: error, userId }, "Payment lead generation failed");
-      });
-      return;
-    } else {
-      response.json({
-        status: `error`,
-        message: "Payment failed",
-      });
+    const result = await activateCheckout(ownPayment);
+    if (result === "unpaid") {
+      response.json({ status: `error`, message: "Payment failed" });
       return;
     }
+    if (result === "unknown_plan") {
+      return sendResponse(response, 500, "Your payment was received, but we couldn't activate your plan. Please contact support.");
+    }
+    return sendResponse(response, 200, "Payment Successful", { user: await paidUser(userId) });
   } catch (error: any) {
     logger.error(error, "Error in successPayment:");
     response.status(500).json({

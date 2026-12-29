@@ -118,7 +118,7 @@ export const removeMember = (organizationId: string, memberId: string, recipient
 
     await handOverLeads(memberId, recipientId, organizationId, transaction);
     await handOverDeals(memberId, recipientId, transaction);
-    // The monthly refresh finds the subscription through the payments of current members.
+    // Other subscriptions of the organization are found through the payments of current members.
     await Payment.update({ user_id: recipientId }, { where: { user_id: memberId, status: "paid" }, transaction });
     await Invitations.update(
       { inviter_id: recipientId },
@@ -132,9 +132,6 @@ export const removeMember = (organizationId: string, memberId: string, recipient
         organization_id: own.organization_id,
         orgRole: "owner",
         companyName: name,
-        subscriptionName: null,
-        subscriptionStartDate: null,
-        subscriptionEndDate: null,
       } as any,
       { transaction }
     );

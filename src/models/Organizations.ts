@@ -11,6 +11,8 @@ export interface OrganizationsAttributes {
     plan: string;
     subscriptionStartDate?: Date;
     subscriptionEndDate?: Date;
+    /** The Stripe subscription that pays for the plan. Empty for free plans and plans set by an admin. */
+    stripeSubscriptionId?: string | null;
     nextRefresh?: Date;
     /** The targeting the organization was onboarded with. */
     defaultTargeting?: { ICP: Record<string, unknown>; BP: Record<string, unknown> } | null;
@@ -72,6 +74,11 @@ Organizations.init(
             validate: {
                 isDate: true,
             },
+        },
+        stripeSubscriptionId: {
+            type: DataTypes.STRING,
+            allowNull: true,
+            field: "stripe_subscription_id",
         },
         nextRefresh: {
           type: DataTypes.DATE,
